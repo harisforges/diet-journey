@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Our Diet Journey</title>
+  <meta name="description" content="Track our weight every two weeks, daily workouts, water and wins — together." />
+  <meta name="theme-color" content="#ff7a59" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="icon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-heart" aria-hidden="true">💞</span>
+      <div>
+        <h1 id="app-title">Our Diet Journey</h1>
+        <p class="subtitle" id="day-count"></p>
+      </div>
+    </div>
+    <button class="icon-btn" id="theme-toggle" title="Toggle dark mode" aria-label="Toggle dark mode">🌙</button>
+  </header>
+
+  <main id="view" tabindex="-1"></main>
+
+  <nav class="tabbar" aria-label="Main">
+    <button data-tab="home" class="active"><span>🏠</span>Home</button>
+    <button data-tab="weigh"><span>⚖️</span>Weigh-in</button>
+    <button data-tab="workout"><span>💪</span>Workout</button>
+    <button data-tab="badges"><span>🏆</span>Badges</button>
+    <button data-tab="settings"><span>⚙️</span>Settings</button>
+  </nav>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+  <canvas id="confetti" aria-hidden="true"></canvas>
+
+  <script src="app.js"></script>
+</body>
+</html>
