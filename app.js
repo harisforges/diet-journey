@@ -62,7 +62,7 @@
 
   function defaultState() {
     return {
-      settings: { unit: "kg", theme: "auto", waterGoal: 8 },
+      settings: { unit: "kg", theme: "auto", waterGoal: 8, gymTime: "early" },
       people: [
         { id: "p1", name: "Me", emoji: "🦁", heightCm: null, goalKg: null, sex: "m", age: null, activity: "light", paceKg: 0.5, special: "none" },
         { id: "p2", name: "Wife", emoji: "🌸", heightCm: null, goalKg: null, sex: "f", age: null, activity: "light", paceKg: 0.5, special: "none" },
@@ -369,9 +369,9 @@
   // level. Low-impact (knee-friendly) variants swap out jumping and jogging.
   const PHASES = [
     { n: 1, name: "Foundation", emoji: "🌱", from: 1, blurb: "Learn the moves, build the habit. Easy on purpose." },
-    { n: 2, name: "Build", emoji: "🧱", from: 3, blurb: "More sets, proper squats and push-ups on a table." },
-    { n: 3, name: "Strength", emoji: "💪", from: 5, blurb: "New moves (lunges, rows, wall sits) and your first jog intervals." },
-    { n: 4, name: "Level Up", emoji: "⚡", from: 9, blurb: "Harder variations, longer holds, more cardio." },
+    { n: 2, name: "Build", emoji: "🧱", from: 3, blurb: "Your kettlebell joins in: goblet squats, deadlifts and incline treadmill walks." },
+    { n: 3, name: "Strength", emoji: "💪", from: 5, blurb: "KB rows and presses, wall sits and your first treadmill intervals." },
+    { n: 4, name: "Level Up", emoji: "⚡", from: 9, blurb: "KB swings, harder variations, longer holds and hill walks." },
     { n: 5, name: "Athlete", emoji: "🏆", from: 13, blurb: "Real push-ups, single-leg work and continuous cardio. Keep adding reps!" },
   ];
   const MAX_LEVEL = 16;
@@ -379,64 +379,102 @@
   const pick = (lvl, arr) => arr[phaseOf(lvl).n - 1];
   const bump = (lvl) => (lvl - phaseOf(lvl).from) % 2; // 0 or 1: 2nd week inside a phase is slightly harder
 
+  // Treadmill speeds are [female, male] starting points in km/h — adjust with the talk test.
+  const kbLabel = (c) => (c.kb ? `${c.kb} kg KB` : "kettlebell");
+  const spd = (c, pair) => pair[c.male ? 1 : 0].toFixed(1);
+  const TREAD_HOW = "Start & finish with 3 min easy at 4.0 km/h, 0%. Clip on the safety key and try not to hold the handrails — it cuts the workout by up to a third.";
+
   const PROGRAM_EX = {
-    warmup: (l) => ({ emoji: "🔥", name: "Warm-up", target: "5 min", how: "March on the spot, arm circles, hip circles, 10 easy squats." }),
-    squat: (l, low) => {
-      const v = pick(l, [["Chair squat (sit-to-stand)", 2, 8], ["Bodyweight squat", 3, 10], ["Bodyweight squat", 3, 15], ["Slow squat (3 s down)", 4, 15], low ? ["Pause squat (2 s at bottom)", 4, 15] : ["Jump squat", 3, 10]]);
-      return { emoji: "🦵", name: v[0], target: `${v[1]} × ${v[2] + bump(l) * 2}`, how: "Feet shoulder-width, push hips back, chest up, knees follow toes." };
+    warmup: () => ({ emoji: "🔥", name: "Warm-up", target: "5 min", how: "March on the spot, arm circles, hip circles, 10 easy bodyweight squats, 5 slow kettlebell halos." }),
+    squat: (l, low, c) => {
+      const v = pick(l, [["Chair squat (sit-to-stand)", 2, 8, false], ["Goblet squat", 3, 10, true], ["Goblet squat", 3, 12, true], ["Goblet squat (3 s down)", 4, 12, true], ["Goblet squat (heavier bell)", 4, 12, true]]);
+      return { emoji: "🦵", name: v[0], target: `${v[1]} × ${v[2] + bump(l) * 2}${v[3] ? " · " + kbLabel(c) : ""}`, how: v[3] ? "Hold the kettlebell by the horns at your chest, sit hips down between your heels, elbows inside knees, chest proud." : "Sit down to a chair and stand straight back up without using your hands. Feet shoulder-width." };
     },
     push: (l) => {
-      const v = pick(l, [["Wall push-up", 2, 8], ["Incline push-up (table/counter)", 3, 8], ["Knee push-up", 3, 10], ["Push-up (knees if needed)", 3, 8], ["Push-up", 4, 10]]);
-      return { emoji: "🤸", name: v[0], target: `${v[1]} × ${v[2] + bump(l) * 2}`, how: "Body in a straight line, lower chest slowly, elbows ~45° from body." };
+      const v = pick(l, [["Wall push-up", 2, 8], ["Incline push-up (table/counter)", 3, 8], ["Knee push-up (on the mat)", 3, 10], ["Push-up (knees if needed)", 3, 8], ["Push-up", 4, 10]]);
+      return { emoji: "🤸", name: v[0], target: `${v[1]} × ${v[2] + bump(l) * 2}`, how: "Body in a straight line, lower your chest slowly, elbows about 45° from your body." };
     },
     bridge: (l) => {
       const v = pick(l, [["Glute bridge", 2, "10"], ["Glute bridge", 3, "12"], ["Glute bridge (2 s squeeze)", 3, "15"], ["Single-leg bridge", 3, "8/leg"], ["Single-leg bridge", 3, "12/leg"]]);
-      return { emoji: "🍑", name: v[0], target: `${v[1]} × ${v[2]}`, how: "Lie on back, knees bent, drive through heels, squeeze glutes at the top." };
+      return { emoji: "🍑", name: v[0], target: `${v[1]} × ${v[2]}`, how: "On your mat, knees bent, drive through your heels and squeeze your glutes at the top." };
     },
     plank: (l) => {
       const v = pick(l, [["Knee plank", 2, 15], ["Plank", 3, 20], ["Plank", 3, 30], ["Plank", 3, 45], ["Plank", 3, 60]]);
-      return { emoji: "🧘", name: v[0], target: `${v[1]} × ${v[2] + bump(l) * 5} s`, how: "Elbows under shoulders, squeeze belly and glutes, don't let hips sag." };
+      return { emoji: "🧘", name: v[0], target: `${v[1]} × ${v[2] + bump(l) * 5} s`, how: "Elbows under shoulders, squeeze belly and glutes, don't let the hips sag." };
     },
-    calf: (l) => ({ emoji: "🦶", name: "Calf raises", target: `3 × ${15 + (l >= 9 ? 5 : 0)}`, how: "Rise onto toes slowly, hold 1 s, lower slowly. Hold a wall for balance." }),
+    press: (l, low, c) => {
+      const v = pick(l, [null, null, ["Half-kneeling KB press", 3, "8/side"], ["Half-kneeling KB press", 3, "10/side"], ["Standing KB press", 4, "8/side"]]) || ["Half-kneeling KB press", 3, "8/side"];
+      return { emoji: "🙋", name: v[0], target: `${v[1]} × ${v[2]} · ${kbLabel(c)}`, how: "Bell rests on the back of your wrist at the shoulder. Squeeze glutes and belly, press straight up, lower slowly." };
+    },
     climber: (l, low) => low
-      ? { emoji: "🧗", name: "Slow mountain climbers", target: `3 × ${20 + (l >= 13 ? 10 : 0)} s`, how: "Hands on a bench or floor, step knees in one at a time — no jumping." }
-      : { emoji: "🧗", name: "Mountain climbers", target: `3 × ${20 + (l >= 13 ? 10 : 0)} s`, how: "Plank position, drive knees to chest quickly, keep hips low." },
+      ? { emoji: "🧗", name: "Slow mountain climbers", target: `3 × ${20 + (l >= 13 ? 10 : 0)} s`, how: "Hands on the floor or a bench, step the knees in one at a time — no jumping." }
+      : { emoji: "🧗", name: "Mountain climbers", target: `3 × ${20 + (l >= 13 ? 10 : 0)} s`, how: "Plank position, drive the knees to your chest quickly, keep hips low." },
     lunge: (l) => {
-      const v = pick(l, [["Step-up (stairs)", 2, "8/leg"], ["Split squat (static)", 2, "8/leg"], ["Reverse lunge", 3, "10/leg"], ["Walking lunge", 3, "12/leg"], ["Bulgarian split squat", 3, "10/leg"]]);
+      const v = pick(l, [["Step-up (stairs)", 2, "8/leg"], ["Split squat (static)", 2, "8/leg"], ["Reverse lunge", 3, "10/leg"], ["Reverse lunge (holding KB)", 3, "10/leg"], ["Bulgarian split squat", 3, "10/leg"]]);
       return { emoji: "🚶", name: v[0], target: `${v[1]} × ${v[2]}`, how: "Long stride, torso upright, front knee over mid-foot, push back up through the front heel." };
     },
-    row: (l) => {
-      const v = pick(l, [["Superman hold", 2, "15 s"], ["Superman", 3, "10"], ["Towel / door row", 3, "10"], ["Backpack row", 3, "12"], ["Backpack row (heavier)", 4, "12"]]);
-      return { emoji: "🎒", name: v[0], target: `${v[1]} × ${v[2]}`, how: "Squeeze shoulder blades together and pull elbows back; keep neck long." };
+    deadlift: (l, low, c) => {
+      const v = pick(l, [["KB deadlift", 2, "8"], ["KB deadlift", 3, "10"], ["KB deadlift", 3, "12"], ["KB deadlift (heavier / slow)", 4, "12"], ["Single-leg KB deadlift", 3, "8/leg"]]);
+      return { emoji: "🏋️", name: v[0], target: `${v[1]} × ${v[2]} · ${kbLabel(c)}`, how: "Bell between your feet. Push hips back with a flat back, grab it, stand tall by squeezing glutes. It's a hinge, not a squat." };
+    },
+    row: (l, low, c) => {
+      const v = pick(l, [["Superman hold", 2, "15 s", false], ["Superman", 3, "10", false], ["Single-arm KB row", 3, "10/side", true], ["Single-arm KB row", 3, "12/side", true], ["Single-arm KB row (heavier)", 4, "12/side", true]]);
+      return { emoji: "🎒", name: v[0], target: `${v[1]} × ${v[2]}${v[3] ? " · " + kbLabel(c) : ""}`, how: v[3] ? "One hand on a chair/bench, flat back, pull the bell to your hip, squeeze the shoulder blade, lower slowly." : "Lie face down on the mat, lift arms, chest and legs a little, squeeze your back. Keep the neck long." };
     },
     core: (l) => {
       const v = pick(l, [["Dead bug", 2, "6/side"], ["Dead bug", 2, "8/side"], ["Dead bug", 3, "10/side"], ["Side plank", 3, "20 s/side"], ["Side plank", 3, "30 s/side"]]);
-      return { emoji: "🐞", name: v[0], target: `${v[1]} × ${v[2]}`, how: "Lower back pressed into the floor; move slowly and breathe out as you reach." };
+      return { emoji: "🐞", name: v[0], target: `${v[1]} × ${v[2]}`, how: "Lower back pressed into the mat; move slowly and breathe out as you reach." };
     },
     wallsit: (l) => ({ emoji: "🧱", name: "Wall sit", target: `3 × ${l >= 13 ? 60 : l >= 9 ? 45 : 30} s`, how: "Back flat on the wall, thighs as close to parallel as comfortable." }),
-    burpee: (l, low) => low
-      ? { emoji: "🙌", name: "Step-back burpee (no jump)", target: `3 × ${8 + (l >= 13 ? 4 : 0)}`, how: "Squat, step feet back to plank, step in, stand tall. Smooth, no jumping." }
-      : { emoji: "🙌", name: "Burpee", target: `3 × ${8 + (l >= 13 ? 4 : 0)}`, how: "Squat, jump or step back to plank, return, jump up. Go at your own pace." },
-    cooldown: () => ({ emoji: "🙆", name: "Cool-down stretch", target: "5 min", how: "Hold each stretch 20–30 s: thighs, hips, chest, shoulders. Breathe slowly." }),
-    walk: (l) => ({ emoji: "🚶", name: "Easy walk", target: `${pick(l, [20, 25, 30, 35, 40])} min`, how: "Relaxed pace — you should be able to chat comfortably. Walk together after dinner!" }),
-    mobility: () => ({ emoji: "🧘", name: "Stretch & mobility", target: "10 min", how: "Gentle full-body stretch or a beginner yoga video. Nothing should hurt." }),
-    cardio: (l, low) => {
-      const [name, target] = low
-        ? pick(l, [["Brisk walk", "20 min"], ["Brisk walk", "30 min"], ["Fast walk with hills/stairs", "30 min"], ["Cycling or swimming", "35 min"], ["Cycling or swimming", "40 min"]])
-        : pick(l, [["Brisk walk", "20 min"], ["Brisk walk", "30 min"], ["Walk–jog intervals", "1 min jog / 2 min walk × 6"], ["Jog–walk intervals", "2 min jog / 1 min walk × 8"], ["Easy jog", "20–25 min"]]);
-      return { emoji: "🏃", name, target, how: "Start with 5 min easy walking. Moderate effort: you can talk but not sing." };
+    swing: (l, low, c) => ({ emoji: "🔔", name: "KB swing", target: `${l >= 13 ? "4 × 15" : "3 × 12"} · ${kbLabel(c)}`, how: "Hike the bell back between your legs, then snap your hips forward so it floats to chest height. Power comes from the hips, not the arms. Learn it slowly!" }),
+    cooldown: () => ({ emoji: "🙆", name: "Cool-down stretch", target: "5 min", how: "On the mat, hold each stretch 20–30 s: thighs, hips, chest, shoulders. Breathe slowly." }),
+    walk: (l, low, c) => {
+      const v = pick(l, [[20, [4.5, 5.0], 1], [25, [4.8, 5.3], 2], [30, [5.0, 5.5], 3], [35, [5.0, 5.5], 4], [40, [5.2, 5.8], 5]]);
+      return { emoji: "🚶", name: "Easy treadmill walk", target: `${v[0]} min · ${spd(c, v[1])} km/h · ${v[2]}% incline`, how: `Easy, chatty pace — you should be able to talk in full sentences. ${TREAD_HOW}` };
     },
-    fun: () => ({ emoji: "💞", name: "Active date together", target: "30–45 min", how: "Anything you enjoy: walk in the park, cycling, swimming, badminton, a hike, dancing." }),
+    mobility: () => ({ emoji: "🧘", name: "Stretch & mobility (on the mat)", target: "10 min", how: "Gentle full-body stretch or a beginner yoga video. Nothing should hurt." }),
+    cardio: (l, low, c) => {
+      const plans = low
+        ? [["Brisk treadmill walk", `20 min · ${spd(c, [5.0, 5.5])} km/h · 2% incline`],
+           ["Incline walk", `30 min · ${spd(c, [5.0, 5.5])} km/h · 4–5% incline`],
+           ["Incline intervals", `6 × (2 min at 8% + 2 min at 3%) · ${spd(c, [4.8, 5.2])} km/h`],
+           ["Hill walk", `30 min · ${spd(c, [4.8, 5.2])} km/h · 8–10% incline`],
+           ["Steep hill walk (12-3-30 style)", `30 min · ${spd(c, [4.6, 4.8])} km/h · 10–12% incline`]]
+        : [["Brisk treadmill walk", `20 min · ${spd(c, [5.0, 5.5])} km/h · 2% incline`],
+           ["Incline walk", `30 min · ${spd(c, [5.0, 5.5])} km/h · 4–5% incline`],
+           ["Walk–jog intervals", `6 × (1 min jog ${spd(c, [7.0, 7.5])} + 2 min walk ${spd(c, [5.0, 5.5])} km/h) · 1%`],
+           ["Jog–walk intervals", `8 × (2 min jog ${spd(c, [7.5, 8.0])} + 1 min walk ${spd(c, [5.3, 5.5])} km/h) · 1%`],
+           ["Easy treadmill jog", `20–25 min · ${spd(c, [7.5, 8.5])} km/h · 1% incline`]];
+      const [name, target] = pick(l, plans);
+      return { emoji: "🏃", name, target, how: `Moderate effort: you can talk but not sing. Too hard? Lower the speed or incline first. ${TREAD_HOW}` };
+    },
+    homeflow: (l, low, c) => {
+      const [name, target] = pick(l, [
+        ["Kettlebell basics together", `15 min · 3 rounds: goblet squat hold 20 s, KB deadlift × 8, halo × 5/side`],
+        ["Home kettlebell circuit", `3 rounds: goblet squat × 10, KB deadlift × 10, glute bridge × 15, plank 20 s`],
+        ["Home kettlebell circuit", `4 rounds: goblet squat × 12, KB row × 10/side, KB deadlift × 12, dead bug × 10`],
+        ["Kettlebell & mat circuit", `4 rounds: KB swing × 15, goblet squat × 12, push-up × 8, plank 40 s`],
+        ["Couple's KB challenge", `20 min: each minute alternate KB swing × 15 / goblet squat × 10 + push-up × 8`],
+      ]);
+      return { emoji: "🏠", name, target: `${target} · ${kbLabel(c)}`, how: "At home on your yoga mats — no crowds. Rest 60–90 s between rounds. One bell? Take turns: one works, one rests and cheers 📣" };
+    },
+    yoga: () => ({ emoji: "🧘", name: "Yoga & partner stretch", target: "15 min", how: "Follow a beginner yoga video together, or partner stretches: seated forward fold, back-to-back twist, assisted hamstring stretch." }),
   };
 
   const DAY_TYPES = {
-    A: { emoji: "💪", name: "Strength A", kind: "strength", desc: "Full body — legs, push & core.", ex: (l) => ["warmup", "squat", "push", "bridge", "plank", ...(l >= 5 ? ["calf"] : []), ...(l >= 9 ? ["climber"] : []), "cooldown"] },
-    B: { emoji: "🏋️", name: "Strength B", kind: "strength", desc: "Full body — lunges, back & core.", ex: (l) => ["warmup", "lunge", "row", "core", ...(l >= 5 ? ["wallsit"] : []), ...(l >= 9 ? ["burpee"] : []), "cooldown"] },
-    cardio: { emoji: "🏃", name: "Cardio day", kind: "light", desc: "Get the heart going — moderate effort.", ex: () => ["cardio", "mobility"] },
-    light: { emoji: "🚶", name: "Light day (active recovery)", kind: "light", desc: "Easy movement helps sore muscles recover. Keep it gentle!", ex: () => ["walk", "mobility"] },
-    fun: { emoji: "💞", name: "Fun active day", kind: "light", desc: "Move together, any way you like.", ex: () => ["fun", "mobility"] },
-    rest: { emoji: "😴", name: "Full rest day", kind: "rest", desc: "No training today — muscles grow while you rest.", ex: () => [] },
+    A: { emoji: "💪", name: "Strength A", kind: "strength", where: "🏠 Home on the mat with your kettlebell (or the condo gym)", desc: "Full body — legs, push & core.", ex: (l) => ["warmup", "squat", "push", "bridge", "plank", ...(l >= 5 ? ["press"] : []), ...(l >= 9 ? ["climber"] : []), "cooldown"] },
+    B: { emoji: "🏋️", name: "Strength B", kind: "strength", where: "🏠 Home on the mat with your kettlebell (or the condo gym)", desc: "Full body — lunges, hinge, back & core.", ex: (l) => ["warmup", "lunge", ...(l >= 3 ? ["deadlift"] : []), "row", "core", ...(l >= 5 ? ["wallsit"] : []), ...(l >= 9 ? ["swing"] : []), "cooldown"] },
+    cardio: { emoji: "🏃", name: "Treadmill cardio day", kind: "light", gym: true, where: "🏢 Condo gym — treadmill", desc: "Get the heart going — moderate effort.", ex: () => ["cardio", "mobility"] },
+    light: { emoji: "🚶", name: "Light day (easy treadmill walk)", kind: "light", gym: true, where: "🏢 Condo gym — treadmill", desc: "Easy movement helps sore muscles recover. Keep it gentle!", ex: () => ["walk", "mobility"] },
+    fun: { emoji: "🏠", name: "Weekend home session together", kind: "light", where: "🏠 Home together — no crowds needed", desc: "Kettlebell circuit + yoga stretch, side by side on your mats.", ex: () => ["homeflow", "yoga"] },
+    rest: { emoji: "😴", name: "Full rest day", kind: "rest", where: "", desc: "No training today — muscles grow while you rest.", ex: () => [] },
   };
+  const GYM_SLOTS = {
+    early: ["🌅", "Early morning · 6:00–7:00 am", "usually the quietest time of the day"],
+    pre: ["🌇", "Early evening · 5:30–6:30 pm", "before the after-work rush, which peaks around 6:30–8:30 pm"],
+    late: ["🌙", "Late evening · after 9:00 pm", "quiet again once dinner time is over"],
+  };
+  const gymSlot = () => GYM_SLOTS[state.settings.gymTime] || GYM_SLOTS.early;
   // Sunday=0 … Saturday=6
   const WEEK_PLAN = { 1: "A", 2: "light", 3: "B", 4: "cardio", 5: "A", 6: "fun", 0: "rest" };
   const WEEK_PLAN_MORE_REST = { 1: "A", 2: "light", 3: "B", 4: "rest", 5: "A", 6: "fun", 0: "rest" };
@@ -452,9 +490,10 @@
   }
   const dayTypeKey = (pid, date) => (prog(pid).restDays === 2 ? WEEK_PLAN_MORE_REST : WEEK_PLAN)[parseYmd(date).getDay()];
 
+  const exCtx = (pid) => ({ kb: prog(pid).kbKg || null, male: person(pid).sex === "m" });
   function programItems(pid, date, lvl) {
     const low = lowImpact(pid);
-    return DAY_TYPES[dayTypeKey(pid, date)].ex(lvl).map((k) => ({ id: "pg-" + k, key: k, ...PROGRAM_EX[k](lvl, low) }));
+    return DAY_TYPES[dayTypeKey(pid, date)].ex(lvl).map((k) => ({ id: "pg-" + k, key: k, ...PROGRAM_EX[k](lvl, low, exCtx(pid)) }));
   }
 
   function strengthDone(pid, weekStart, lvl) {
@@ -495,10 +534,10 @@
   function levelChanges(pid, lvl) {
     if (lvl <= 1) return [];
     const low = lowImpact(pid), out = [];
-    for (const t of ["A", "B", "cardio", "light"]) {
+    for (const t of ["A", "B", "cardio", "light", "fun"]) {
       const now = DAY_TYPES[t].ex(lvl), before = DAY_TYPES[t].ex(lvl - 1);
       for (const k of now) {
-        const a = PROGRAM_EX[k](lvl, low), b = before.includes(k) ? PROGRAM_EX[k](lvl - 1, low) : null;
+        const c = exCtx(pid), a = PROGRAM_EX[k](lvl, low, c), b = before.includes(k) ? PROGRAM_EX[k](lvl - 1, low, c) : null;
         if (!b) out.push(`🆕 ${a.name} — ${a.target}`);
         else if (a.name !== b.name || a.target !== b.target) out.push(`⬆️ ${b.name} ${b.target} → ${a.name !== b.name ? a.name + " " : ""}${a.target}`);
       }
@@ -534,8 +573,8 @@
       let msg = `<b>${esc(p.emoji)} ${esc(p.name)} — today: ${d.type.emoji} ${d.type.name}.</b> `;
       if (d.type.kind === "rest") msg += "Totally rest today: sleep well, eat your protein, maybe a gentle stroll. ";
       else if (comp.ratio === 1) msg += "Done for today — great job! 🎉 ";
-      else msg += `${d.type.desc} (${comp.done}/${comp.total} done) `;
-      msg += `<span class="muted">Tomorrow: ${n.type.emoji} ${n.type.name}.</span>`;
+      else msg += `${d.type.desc} (${comp.done}/${comp.total} done) ${d.type.gym ? `${gymSlot()[0]} Treadmill slot: <b>${gymSlot()[1]}</b>. ` : ""}`;
+      msg += `<span class="muted">Tomorrow: ${n.type.emoji} ${n.type.name}${n.type.gym ? ` — ${gymSlot()[1].split(" · ")[1]} at the gym` : ""}.</span>`;
       out.push({ pid: p.id, html: msg });
       const prev = levelAt(p.id, addDays(t, -7));
       if (prev != null && d.lvl > prev && daysBetween(mondayOf(t), t) <= 2) {
@@ -1004,7 +1043,7 @@
             <div class="date-label">${isToday ? "Today" : fmtDate(date, { weekday: "long" })}<div class="small muted">${fmtDate(date, { day: "numeric", month: "long", year: "numeric" })}</div></div>
             <button class="icon-btn" data-shift-day="1" ${isToday ? "disabled style='opacity:.3'" : ""} aria-label="Next day">›</button>
           </div>
-          ${pd ? `<div class="day-banner ${pd.type.kind}"><span class="db-emoji">${pd.type.emoji}</span><div><b>${pd.type.name}</b><div class="small">${pd.type.desc}${pd.type.kind === "light" ? " You should be able to chat the whole time." : ""}</div></div></div>` : ""}
+          ${pd ? `<div class="day-banner ${pd.type.kind}"><span class="db-emoji">${pd.type.emoji}</span><div><b>${pd.type.name}</b><div class="small">${pd.type.desc}</div>${pd.type.where ? `<div class="small" style="margin-top:3px"><b>${pd.type.where}</b>${pd.type.gym ? ` · ${gymSlot()[0]} ${gymSlot()[1]} <span class="muted">(${gymSlot()[2]})</span>` : ""}</div>` : ""}</div></div>` : ""}
           <div style="margin:14px 0 12px">
             <div class="row small" style="margin-bottom:4px"><b>${comp.total ? (comp.ratio === 1 ? "All done! 🎉" : `${comp.done} of ${comp.total} done`) : "Rest day"}</b><span class="spacer"></span><span class="pill">🔥 ${streak(pid)} day streak</span></div>
             <div class="progress"><div style="width:${comp.total ? comp.ratio * 100 : 0}%"></div></div>
@@ -1066,6 +1105,10 @@
       <details class="changes" data-keep="prog-settings"><summary class="small"><b>⚙️ Program settings</b></summary>
         <div class="grid" style="margin-top:8px">
           <label class="check-row small"><input type="checkbox" id="low-impact" ${lowImpact(pid) ? "checked" : ""}/><span><b>Low-impact / knee-friendly</b> (no jumping or jogging)${pr.lowImpact == null && lowImpact(pid) ? " <span class='muted'>— auto-on based on BMI</span>" : ""}</span></label>
+          <div class="grid grid-2">
+            <label class="field">${esc(person(pid).name)}'s kettlebell (kg)<input type="number" id="kb-kg" min="2" max="48" step="1" inputmode="numeric" value="${pr.kbKg ?? ""}" placeholder="${person(pid).sex === "m" ? "e.g. 12" : "e.g. 8"}"/></label>
+            <label class="field">Gym time (both of you)<select id="gym-time">${Object.entries(GYM_SLOTS).map(([k, v]) => `<option value="${k}" ${(state.settings.gymTime || "early") === k ? "selected" : ""}>${v[0]} ${v[1]}</option>`).join("")}</select></label>
+          </div>
           <label class="field">Rest days<select id="rest-days"><option value="1" ${pr.restDays !== 2 ? "selected" : ""}>1 full rest day (Sun) + light days</option><option value="2" ${pr.restDays === 2 ? "selected" : ""}>2 full rest days (Thu + Sun)</option></select></label>
           <div class="row"><button class="btn ghost sm" data-prog="adjust:-1">😮‍💨 Too hard — go back a level</button><button class="btn ghost sm" data-prog="adjust:1">🚀 Too easy — skip ahead</button></div>
           <button class="btn ghost sm" data-prog="off" style="justify-self:start">Switch to my own routine</button>
@@ -1327,6 +1370,28 @@
       <li><b>Daily steps</b> matter more than you think: 7,000–10,000 steps burns 200–400 kcal. Walk together after dinner!</li>
       <li>You can't out-train a bad diet — a 30-min jog (~300 kcal) burns less than half a plate of mee goreng (~660). Diet drives the weight; exercise drives health and shape.</li>
       <li>Don't "eat back" workout calories — your activity level already counts them.</li></ul>`],
+    ["🏢", "Treadmill settings, quiet gym times & home kit", `
+      <p><b>Treadmill plan</b> (starting speeds — women / men; adjust with the <i>talk test</i>):</p>
+      <table class="swap"><tbody>
+      <tr><td>Phase 1 🌱</td><td>Easy: 20 min · 4.5 / 5.0 km/h · 1%<br>Cardio: 20 min · 5.0 / 5.5 km/h · 2%</td></tr>
+      <tr><td>Phase 2 🧱</td><td>Easy: 25 min · 4.8 / 5.3 km/h · 2%<br>Cardio: incline walk 30 min · 5.0 / 5.5 km/h · 4–5%</td></tr>
+      <tr><td>Phase 3 💪</td><td>Easy: 30 min · 5.0 / 5.5 · 3%<br>Cardio: 6 × (1 min jog 7.0 / 7.5 + 2 min walk) — or knee-friendly 6 × (2 min at 8% + 2 min at 3%)</td></tr>
+      <tr><td>Phase 4 ⚡</td><td>Easy: 35 min · 4%<br>Cardio: 8 × (2 min jog 7.5 / 8.0 + 1 min walk) — or hill walk 30 min at 8–10%</td></tr>
+      <tr><td>Phase 5 🏆</td><td>Easy: 40 min · 5%<br>Cardio: easy jog 20–25 min · 7.5 / 8.5 km/h — or "12-3-30": 30 min at 10–12% incline, ~4.8 km/h</td></tr>
+      </tbody></table>
+      <ul><li><b>Incline walking is the secret weapon</b> — it burns almost as much as jogging but is far kinder to knees.</li>
+      <li>Always 3 min easy (4 km/h, 0%) at the start and end. Clip on the safety key.</li>
+      <li><b>Don't hold the handrails</b> — leaning on them can cut the calories burned by a third and hurts posture. Light touch for balance is fine.</li>
+      <li>Talk test: easy days = chat in full sentences; cardio days = short sentences only.</li>
+      <li>Feeling bored? Save a podcast or a drama episode for treadmill time only.</li></ul>
+      <p><b>Beating the crowd 🕕</b> Most condo gyms are busiest on weekdays roughly 6:30–8:30 pm (after work) and on weekend mornings. Quietest: <b>6:00–7:00 am</b>, <b>5:30–6:30 pm</b> (just before the rush) or <b>after 9 pm</b>. Pick your slot in <i>Workout → Program settings</i> — the coach reminds you. Weekends are home sessions, so no crowds at all.</p>
+      <p><b>Your kettlebell 🔔</b> Good starting weights: women 6–8 kg, men 10–12 kg. Time to go heavier when you can do every set with 2–3 reps "left in the tank" and perfect form. Set your weight in Program settings so each exercise shows it.</p>
+      <p><b>Worth buying (in this order) 🛒</b></p>
+      <ol><li><b>Mini resistance bands set</b> (≈ RM20–40) — glute activation and warm-ups; great for the weekend sessions.</li>
+      <li><b>A heavier kettlebell</b> when you're ready (women 10–12 kg, men 14–16 kg; ≈ RM60–150). Two bells also means you can train at the same time.</li>
+      <li><b>Foam roller</b> (≈ RM30–60) — 5–10 min on rest days for tight legs and back.</li>
+      <li><b>Proper running/training shoes</b> if yours are old — important for treadmill days.</li>
+      <li>Optional: a <b>smart scale</b> or <b>step-counting watch</b>. Nothing else needed — no expensive machines.</li></ol>`],
     ["⚖️", "Weigh-in tips (so the number is fair)", `
       <ul><li>Same scale, same time: <b>morning, after the toilet, before eating</b>, minimal clothing.</li>
       <li>The scale can swing <b>1–2 kg day to day</b> from water, salt, carbs, constipation and hormones.</li>
@@ -1865,6 +1930,8 @@
     if (t.id === "unit-sel") { state.settings.unit = t.value; save(); return render(); }
     if (t.id === "theme-sel") { state.settings.theme = t.value; save(); applyTheme(); return render(); }
     if (t.id === "low-impact") { prog(ui.person).lowImpact = t.checked; save(); toast(t.checked ? "🦵 Knee-friendly versions on" : "Full versions on"); return render(); }
+    if (t.id === "kb-kg") { const v = parseFloat(t.value); prog(ui.person).kbKg = isNaN(v) ? null : v; save(); toast(isNaN(v) ? "Kettlebell weight cleared" : `🔔 ${v} kg kettlebell saved`); return render(); }
+    if (t.id === "gym-time") { state.settings.gymTime = t.value; save(); toast(`${gymSlot()[0]} Treadmill days set for ${gymSlot()[1]}`); return render(); }
     if (t.id === "rest-days") { prog(ui.person).restDays = +t.value; save(); toast(+t.value === 2 ? "😴 Thursday is now a full rest day too" : "Thursday is a cardio day again"); return render(); }
     if (t.id === "me-sel") { state.settings.meId = t.value; ui.person = t.value; save(); return toast("👍 Saved — Eat and Workout open on your page first"); }
     if (t.id === "water-goal") { state.settings.waterGoal = clamp(parseInt(t.value) || 8, 1, 16); save(); return render(); }

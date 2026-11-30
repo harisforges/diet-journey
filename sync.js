@@ -32,7 +32,7 @@
   // ---------------------------------------------------------------- state <-> items
   function flatten(s) {
     const f = {};
-    f.settings = { unit: s.settings.unit, waterGoal: s.settings.waterGoal };
+    f.settings = { unit: s.settings.unit, waterGoal: s.settings.waterGoal, gymTime: s.settings.gymTime || "early" };
     for (const p of s.people) f["person_" + p.id] = p;
     for (const pid of PIDS) {
       f["routine_" + pid] = s.routines[pid];
