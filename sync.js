@@ -13,7 +13,7 @@
   const PIDS = ["p1", "p2"];
 
   let cfg = readCfg();
-  let es = null, ready = false, pushTimer = null, remote = {}, hooks = null;
+  let es = null, ready = false, pushTimer = null, remote = {}, hooks = null, lastSync = 0, polling = false;
   let status = { state: cfg?.room ? "connecting" : "off", msg: "" };
 
   function readCfg() { try { return JSON.parse(localStorage.getItem(LS)) || null; } catch (_) { return null; } }
@@ -26,7 +26,7 @@
     hooks?.onStatus?.(getStatus());
   }
   function getStatus() {
-    return { ...status, on: !!cfg?.room, pending: cfg ? Object.keys(cfg.pending).length : 0, room: cfg?.room, url: cfg?.url };
+    return { ...status, on: !!cfg?.room, pending: cfg ? Object.keys(cfg.pending).length : 0, room: cfg?.room, url: cfg?.url, code: cfg?.room ? cfg.room.slice(-4).toUpperCase() : "", lastSync };
   }
 
   // ---------------------------------------------------------------- state <-> items
@@ -103,6 +103,7 @@
       const r = await fetch(`${base()}/items.json`, { method: "PATCH", body: JSON.stringify(body) });
       if (!r.ok) throw new Error(r.status === 401 || r.status === 403 ? "denied" : "http " + r.status);
       for (const k of keys) if (cfg.times[k] === body[k].t) delete cfg.pending[k];
+      lastSync = Date.now();
       persist();
       if (Object.keys(cfg.pending).length) schedulePush(50);
       else setStatus("live");
@@ -131,6 +132,25 @@
     hooks.applyRemote(unflatten(flat, hooks.getState()));
   }
 
+  // Plain one-off download of everything — a safety net in case the live stream went quiet
+  // (phones often freeze connections when the app is in the background).
+  async function poll() {
+    if (!cfg?.room || polling) return;
+    polling = true;
+    try {
+      const r = await fetch(`${base()}/items.json`, { cache: "no-store" });
+      if (!r.ok) throw new Error(r.status === 401 || r.status === 403 ? "denied" : "http");
+      remote = (await r.json()) || {};
+      applyRemoteItems(remote);
+      lastSync = Date.now();
+      if (!ready) { ready = true; }
+      schedulePush(0);
+    } catch (e) {
+      if (e.message === "denied") setStatus("error", "Access denied — check the Firebase database rules (Settings → Sync → setup step 3).");
+      else if (!navigator.onLine) setStatus("offline");
+    } finally { polling = false; }
+  }
+
   function onEvent(kind, e) {
     let msg;
     try { msg = JSON.parse(e.data); } catch (_) { return; }
@@ -140,7 +160,9 @@
       if (kind === "put") {
         remote = msg.data || {};
         applyRemoteItems(remote);
+        lastSync = Date.now();
         if (!ready) { ready = true; schedulePush(0); }
+        if (!Object.keys(cfg.pending).length) setStatus("live");
       } else {
         Object.assign(remote, msg.data || {});
         applyRemoteItems(msg.data || {});
@@ -226,11 +248,15 @@
   function init(h) {
     hooks = h;
     if (cfg?.room) connect();
-    window.addEventListener("online", () => { if (cfg?.room) { connect(); schedulePush(500); } });
-    document.addEventListener("visibilitychange", () => { if (!document.hidden && cfg?.room && (!es || es.readyState === 2)) connect(); });
-    setInterval(() => { if (cfg?.room && Object.keys(cfg.pending).length) push(); }, 30000);
+    const wake = () => { if (cfg?.room && !document.hidden) { connect(); poll(); } };
+    window.addEventListener("online", wake);
+    window.addEventListener("focus", wake);
+    window.addEventListener("pageshow", wake);
+    document.addEventListener("visibilitychange", wake);
+    setInterval(() => { if (cfg?.room && !document.hidden) poll(); }, 20000);
+    if (cfg?.room) poll();
     hooks.onStatus?.(getStatus());
   }
 
-  window.CoupleSync = { init, localChanged: (s) => localChanged(s), create, join, leave, inviteCode, decodeInvite, getStatus, reconnect: connect, _flatten: flatten, _unflatten: unflatten };
+  window.CoupleSync = { init, localChanged: (s) => localChanged(s), create, join, leave, inviteCode, decodeInvite, getStatus, reconnect: () => { connect(); poll(); }, _flatten: flatten, _unflatten: unflatten };
 })();
