@@ -110,9 +110,10 @@
     levelCache = {};
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
     catch (e) { toast("⚠️ Couldn't save — storage may be full or blocked"); }
+    window.CoupleSync?.localChanged(state);
   };
 
-  const ui = { tab: "home", person: "p1", date: todayStr(), meal: null, draft: "", recent: [] };
+  const ui = { tab: "home", person: state.settings.meId || "p1", date: todayStr(), meal: null, draft: "", recent: [] };
   const TABS = ["home", "weigh", "eat", "guide", "workout", "badges", "settings"];
 
   // ---------------------------------------------------------------- units
@@ -1399,6 +1400,7 @@
 
     return `
       <div class="grid">
+        ${syncCard()}
         <div class="grid grid-2">${people}</div>
         <div class="card">
           <h2>🎛️ Preferences</h2>
@@ -1409,8 +1411,8 @@
           </div>
         </div>
         <div class="card">
-          <h2>💾 Backup & sync</h2>
-          <p class="small muted" style="margin-top:-4px">Your data is saved on this device only. Export a backup file and import it on the other phone to keep both in sync.</p>
+          <h2>💾 Backup</h2>
+          <p class="small muted" style="margin-top:-4px">Download a copy of all your data, or restore one.</p>
           <div class="row">
             <button class="btn" id="export-btn">⬇️ Export backup</button>
             <label class="btn ghost" style="display:inline-block">⬆️ Import backup<input type="file" id="import-file" accept="application/json,.json" hidden/></label>
@@ -1420,6 +1422,111 @@
         </div>
         <p class="small muted" style="text-align:center">Made with 💞 for the two of you. BMI is a rough guide only.</p>
       </div>`;
+  }
+
+  // ---------------------------------------------------------------- sync
+  const SYNC_LABEL = {
+    off: ["⚪", "Not set up"],
+    connecting: ["🟡", "Connecting…"],
+    syncing: ["🟡", "Syncing…"],
+    live: ["🟢", "Live — changes show on both phones within seconds"],
+    offline: ["🔴", "Offline — changes are kept on this phone and sync when you're back online"],
+    error: ["⚠️", "Problem"],
+  };
+
+  function syncCard() {
+    const st = window.CoupleSync?.getStatus() || { on: false };
+    const meSel = `<label class="field">Who uses this phone?<select id="me-sel">${state.people.map((p) => `<option value="${p.id}" ${state.settings.meId === p.id ? "selected" : ""}>${esc(p.emoji)} ${esc(p.name)}</option>`).join("")}</select></label>`;
+    if (st.on) {
+      const [dot, label] = SYNC_LABEL[st.state] || SYNC_LABEL.connecting;
+      const link = `${location.origin}${location.pathname}#join=${CoupleSync.inviteCode()}`;
+      return `<div class="card">
+        <h2>🔄 Sync between phones</h2>
+        <div class="sync-status ${st.state}">${dot} <b>${label}</b>${st.pending ? ` <span class="muted">(${st.pending} change${st.pending === 1 ? "" : "s"} waiting)</span>` : ""}${st.msg ? `<div class="small">${esc(st.msg)}</div>` : ""}</div>
+        <div class="grid" style="margin-top:12px">
+          ${meSel}
+          <label class="field">Invite link for the other phone<input type="text" id="invite-link" readonly value="${esc(link)}"/></label>
+          <div class="row">
+            <button class="btn sm" id="share-invite">📤 Share invite</button>
+            <button class="btn ghost sm" id="copy-invite">📋 Copy</button>
+            <button class="btn ghost sm" id="sync-now">🔁 Reconnect</button>
+            <span class="spacer"></span>
+            <button class="btn ghost sm" id="sync-leave">Disconnect</button>
+          </div>
+          <p class="small muted" style="margin:0">🔒 Anyone with this link can see and change your data, so only share it with each other.</p>
+        </div>
+      </div>`;
+    }
+    return `<div class="card">
+      <h2>🔄 Sync between phones</h2>
+      <p class="small muted" style="margin-top:-4px">Use the app on both phones with the same data, updated live. It uses a free Firebase database that you own (about 5 minutes to set up, once).</p>
+      <details class="guide-steps" data-keep="sync-steps"><summary><b>📖 One-time setup (only one of you needs to do this)</b></summary>
+        <ol>
+          <li>Open <b>console.firebase.google.com</b> and sign in with a Google account → <b>Create a project</b> (any name, e.g. <i>diet-journey</i>; you can turn Google Analytics off).</li>
+          <li>In the left menu: <b>Build → Realtime Database → Create database</b>. Pick location <b>Singapore (asia-southeast1)</b> → <b>Start in locked mode</b> → Enable.</li>
+          <li>Open the <b>Rules</b> tab, replace everything with the rules below and press <b>Publish</b>:
+            <pre class="code" id="rules-text">{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "rooms": {
+      "$room": {
+        ".read": "$room.length >= 20",
+        ".write": "$room.length >= 20"
+      }
+    }
+  }
+}</pre><button class="btn ghost sm" id="copy-rules" type="button">📋 Copy rules</button></li>
+          <li>Go back to the <b>Data</b> tab and copy the link at the top. It looks like <i>https://diet-journey-xxxx-default-rtdb.asia-southeast1.firebasedatabase.app</i></li>
+          <li>Paste it below and press <b>Create sync</b>. Then send the invite link to your partner and open it on their phone. Done! 🎉</li>
+        </ol>
+      </details>
+      <form id="sync-create" class="grid" style="margin-top:12px">
+        ${meSel}
+        <label class="field">Firebase database URL<input type="text" name="url" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://….firebasedatabase.app"/></label>
+        <button class="btn" type="submit">✨ Create sync (I'm first)</button>
+      </form>
+      <div class="or">or</div>
+      <form id="sync-join" class="grid">
+        <label class="field">Got an invite from your partner? Paste the link or code<input type="text" name="code" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://…#join=…"/></label>
+        <button class="btn ghost" type="submit">🤝 Join my partner</button>
+      </form>
+    </div>`;
+  }
+
+  function updateSyncIndicator(st) {
+    const el = $("#sync-ind");
+    if (!el) return;
+    el.hidden = !st.on;
+    const [dot] = SYNC_LABEL[st.state] || SYNC_LABEL.connecting;
+    el.textContent = dot;
+    el.title = "Sync: " + (SYNC_LABEL[st.state] || SYNC_LABEL.connecting)[1];
+    // refresh the status line if Settings is open (don't redraw while typing)
+    if (ui.tab === "settings" && !isTyping()) render();
+  }
+
+  const isTyping = () => { const a = document.activeElement; return a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== "checkbox"; };
+  let pendingRemoteRender = false;
+  function applyRemoteState(s) {
+    state = migrate(s);
+    levelCache = {};
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (_) {}
+    if (isTyping()) pendingRemoteRender = true; else render();
+    checkNewBadges();
+  }
+  document.addEventListener("focusout", () => setTimeout(() => { if (pendingRemoteRender && !isTyping()) { pendingRemoteRender = false; render(); } }, 50));
+
+  async function doJoin(code) {
+    try {
+      CoupleSync.decodeInvite(code);
+    } catch (e) { return toast("⚠️ " + e.message, 4000); }
+    toast("Connecting…");
+    try {
+      await CoupleSync.join(code, state);
+      toast("🤝 Connected! Your data will merge with your partner's in a moment.", 4000);
+      confetti(120);
+    } catch (e) { toast("⚠️ " + e.message, 5000); }
+    render();
   }
 
   // ---------------------------------------------------------------- render
@@ -1452,7 +1559,7 @@
 
   function addFoods(pid, date, items) {
     const meal = ui.meal || defaultMeal();
-    const add = items.map((i) => ({ id: uid(), meal, name: i.name, serving: i.serving, qty: i.qty || 1, kcal: i.kcal, p: i.p, c: i.c, f: i.f, fib: i.fib, sug: i.sug, est: !!i.est }));
+    const add = items.map((i, n) => ({ id: uid(), o: Date.now() + n, meal, name: i.name, serving: i.serving, qty: i.qty || 1, kcal: i.kcal, p: i.p, c: i.c, f: i.f, fib: i.fib, sug: i.sug, est: !!i.est }));
     setFoodList(date, pid, [...foodList(date, pid), ...add]);
     save();
     const kcal = sumFood(add).kcal;
@@ -1613,13 +1720,31 @@
         toast("Updated ✏️");
       } else if (ds.fcopy) {
         const other = state.people.find((x) => x.id !== pid);
-        setFoodList(date, other.id, [...foodList(date, other.id), { ...it, id: uid() }]);
+        setFoodList(date, other.id, [...foodList(date, other.id), { ...it, id: uid(), o: Date.now() }]);
         save(); toast(`Added to ${other.name}'s ${it.meal} too 💞`); checkNewBadges();
         return;
       }
       setFoodList(date, pid, list);
       save(); render();
       return checkNewBadges();
+    }
+
+    if (t.id === "sync-ind") return goto("settings");
+    if (t.id === "copy-rules" || t.id === "copy-invite") {
+      const text = t.id === "copy-rules" ? $("#rules-text").textContent : $("#invite-link").value;
+      navigator.clipboard?.writeText(text).then(() => toast("📋 Copied!"), () => { toast("Select the text and copy it manually"); });
+      return;
+    }
+    if (t.id === "share-invite") {
+      const url = $("#invite-link").value;
+      if (navigator.share) navigator.share({ title: "Our Diet Journey", text: "Open this on your phone to sync our diet journey 💞", url }).catch(() => {});
+      else navigator.clipboard?.writeText(url).then(() => toast("📋 Invite link copied — send it to your partner"));
+      return;
+    }
+    if (t.id === "sync-now") { CoupleSync.reconnect(); return toast("🔁 Reconnecting…"); }
+    if (t.id === "sync-leave") {
+      if (!confirm("Stop syncing on this phone? Your data stays on this phone and on your partner's phone.")) return;
+      CoupleSync.leave(); toast("Sync turned off on this phone"); return render();
     }
 
     if (t.id === "theme-toggle") {
@@ -1640,6 +1765,7 @@
     if (t.id === "reset-btn") {
       if (!confirm("Erase ALL data on this device? Export a backup first if you want to keep it.")) return;
       if (!confirm("Really sure? This can't be undone.")) return;
+      if (CoupleSync.getStatus().on) CoupleSync.leave(); // never wipe your partner's copy
       state = defaultState(); save(); applyTheme(); toast("Fresh start ✨"); return goto("home");
     }
   });
@@ -1683,6 +1809,21 @@
       save(); toast(`Added ${name} 💪`); return render();
     }
 
+    if (f.id === "sync-create") {
+      const url = String(fd.get("url") || "");
+      state.settings.meId = $("#me-sel")?.value || "p1"; save();
+      toast("Setting up…");
+      CoupleSync.create(url, state).then(() => {
+        toast("✨ Sync created! Now share the invite link with your partner.", 4000);
+        confetti(120); render();
+      }).catch((e) => toast("⚠️ " + e.message, 6000));
+      return;
+    }
+    if (f.id === "sync-join") {
+      state.settings.meId = $("#me-sel")?.value || state.settings.meId || "p2"; save();
+      return doJoin(fd.get("code"));
+    }
+
     if (f.id === "food-form") {
       const items = FoodDB.parse(fd.get("text"));
       if (!items.length) return toast("Type what you ate 🙂");
@@ -1717,6 +1858,7 @@
     if (t.id === "theme-sel") { state.settings.theme = t.value; save(); applyTheme(); return render(); }
     if (t.id === "low-impact") { prog(ui.person).lowImpact = t.checked; save(); toast(t.checked ? "🦵 Knee-friendly versions on" : "Full versions on"); return render(); }
     if (t.id === "rest-days") { prog(ui.person).restDays = +t.value; save(); toast(+t.value === 2 ? "😴 Thursday is now a full rest day too" : "Thursday is a cardio day again"); return render(); }
+    if (t.id === "me-sel") { state.settings.meId = t.value; ui.person = t.value; save(); return toast("👍 Saved — Eat and Workout open on your page first"); }
     if (t.id === "water-goal") { state.settings.waterGoal = clamp(parseInt(t.value) || 8, 1, 16); save(); return render(); }
     if (t.name === "date" && t.closest("#weigh-form")) { ui.date = t.value || todayStr(); return render(); }
     if (t.id === "import-file" && t.files[0]) {
@@ -1725,7 +1867,7 @@
         try {
           const data = JSON.parse(reader.result);
           if (!data.people || !data.weighIns) throw new Error("bad file");
-          if (!confirm("Replace the data on this device with the backup?")) return;
+          if (!confirm(CoupleSync.getStatus().on ? "Replace the data with the backup? Because sync is on, this also updates your partner's phone." : "Replace the data on this device with the backup?")) return;
           state = migrate(data); save(); applyTheme(); toast("⬆️ Backup imported!"); confetti(80); render();
         } catch (_) { toast("⚠️ That doesn't look like a Diet Journey backup"); }
       };
@@ -1744,6 +1886,7 @@
 
   matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", applyTheme);
   window.addEventListener("hashchange", () => {
+    if (handleJoinHash()) return;
     const h = location.hash.slice(1);
     if (h && h !== ui.tab && TABS.includes(h)) { ui.tab = h; render({ animate: true }); }
   });
@@ -1752,8 +1895,27 @@
   const initial = location.hash.slice(1);
   if (TABS.includes(initial)) ui.tab = initial;
   applyTheme();
+  const joinMatch = location.hash.match(/^#join=([A-Za-z0-9_-]+)/);
+  if (joinMatch) ui.tab = "settings";
   render({ animate: true });
   checkLevelUps();
+  window.CoupleSync?.init({ getState: () => state, applyRemote: applyRemoteState, onStatus: updateSyncIndicator });
+  handleJoinHash();
+
+  function handleJoinHash() {
+    const joinMatch = location.hash.match(/^#join=([A-Za-z0-9_-]+)/);
+    if (!joinMatch) return false;
+    history.replaceState(null, "", location.pathname + "#settings");
+    if (ui.tab !== "settings") { ui.tab = "settings"; render({ animate: true }); }
+    if (CoupleSync.getStatus().on) { toast("This phone is already synced ✅"); return true; }
+    setTimeout(() => {
+      const who = prompt(`Join your partner's sync on this phone?\n\nWho uses this phone? Type 1 for ${state.people[0].name} or 2 for ${state.people[1].name}.\n(Cancel to not join.)`, "2");
+      if (who === null) return;
+      state.settings.meId = who.trim() === "1" ? "p1" : "p2"; ui.person = state.settings.meId; save();
+      doJoin(joinMatch[1]);
+    }, 400);
+    return true;
+  }
   // Mark already-earned badges as seen on first load so we don't spam celebrations.
   if (!state.seenBadges.length) { state.seenBadges = allBadges().filter((b) => b.got).map((b) => b.id); save(); }
 

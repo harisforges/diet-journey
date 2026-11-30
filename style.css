@@ -451,3 +451,14 @@ details.changes ul { margin: 6px 0 0; padding-left: 18px; }
 .coach-msg { padding: 8px 0 8px 12px; border-left: 4px solid var(--pc, var(--accent)); margin-bottom: 6px; font-size: 14px; line-height: 1.45; }
 .check-row { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
 .check-row input { width: 20px; height: 20px; margin: 1px 0 0; accent-color: var(--pc, var(--accent)); flex-shrink: 0; }
+
+/* ---------- sync ---------- */
+#sync-ind { font-size: 14px; }
+.sync-status { padding: 10px 12px; border-radius: 14px; background: var(--surface-2); font-size: 14px; }
+.sync-status.live { background: color-mix(in srgb, var(--good) 12%, var(--surface)); }
+.sync-status.offline, .sync-status.error { background: color-mix(in srgb, var(--bad) 10%, var(--surface)); }
+.guide-steps summary { cursor: pointer; }
+.guide-steps ol { padding-left: 20px; line-height: 1.55; font-size: 14px; }
+.guide-steps li { margin-bottom: 8px; }
+pre.code { background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px; padding: 10px; font-size: 12px; overflow-x: auto; margin: 8px 0 6px; }
+.or { text-align: center; color: var(--muted); font-weight: 800; margin: 12px 0; font-size: 13px; }

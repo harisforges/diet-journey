@@ -39,9 +39,42 @@ python3 -m http.server 8000   # then visit http://localhost:8000
 Repo **Settings → Pages → Deploy from a branch →** pick the branch and `/ (root)`.
 Open the link on both phones and use **Share → Add to Home Screen**.
 
+## 🔄 Sync between your two phones
+
+The app can sync live between both phones through a free **Firebase Realtime Database** that you own. It uses Firebase's plain web (REST) API, so no extra library is needed and nobody has to log in.
+
+**One-time setup** (only one of you needs to do this; the steps are also inside the app under *Settings → Sync between phones*):
+
+1. Go to <https://console.firebase.google.com> and **create a project** (any name; Google Analytics can be off).
+2. **Build → Realtime Database → Create database.** Choose **Singapore (asia-southeast1)**, then **Start in locked mode**.
+3. On the **Rules** tab, paste the rules below and click **Publish**:
+   ```json
+   {
+     "rules": {
+       ".read": false,
+       ".write": false,
+       "rooms": {
+         "$room": {
+           ".read": "$room.length >= 20",
+           ".write": "$room.length >= 20"
+         }
+       }
+     }
+   }
+   ```
+4. Copy the database URL shown at the top of the **Data** tab (`https://…firebasedatabase.app`).
+5. In the app: **Settings → Sync between phones**. Paste the URL and tap **Create sync**, then **Share invite** and open the link on your partner's phone.
+
+**How it works**
+- Every weigh-in, workout tick, food entry and setting is synced as its own item. That means you can both log at the same time without overwriting each other. If you both edit the *same* item, the most recent edit wins.
+- Changes made while offline are kept on the phone and sent when it's back online. The dot in the top bar shows the status: 🟢 live, 🟡 syncing, 🔴 offline.
+- When a phone joins, its existing data is merged in. Anything your partner already has takes priority.
+- Some things stay separate on each phone: dark/light theme, "who uses this phone", and badge/level-up celebrations (each phone celebrates on its own).
+- 🔒 The sync room's address is a random 24-character code, and the rules block anyone from listing the rooms. Anyone who has your invite link can read and change your data, so keep it between the two of you.
+
 ## Your data
 
-Everything is saved in the browser on **each device** (localStorage). Nothing is sent anywhere.
-To keep two phones in sync, or to make a backup, use **Settings → Export backup** on one phone and **Import backup** on the other.
+Without sync, everything stays in the browser on each phone (localStorage). With sync on, a copy is also kept in your Firebase database.
+**Settings → Export backup / Import backup** saves your data to a file or restores it from one.
 
 > Calorie numbers are estimates and this app is not medical advice. Check with a doctor first if you are pregnant or breastfeeding, or have a medical condition.

@@ -22,7 +22,10 @@
         <p class="subtitle" id="day-count"></p>
       </div>
     </div>
+    <div class="row" style="gap:8px;flex-wrap:nowrap">
+    <button class="icon-btn" id="sync-ind" hidden title="Sync status" aria-label="Sync status">🟢</button>
     <button class="icon-btn" id="theme-toggle" title="Toggle dark mode" aria-label="Toggle dark mode">🌙</button>
+    </div>
   </header>
 
   <main id="view" tabindex="-1"></main>
@@ -40,6 +43,7 @@
   <canvas id="confetti" aria-hidden="true"></canvas>
 
   <script src="foods.js"></script>
+  <script src="sync.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
