@@ -1442,14 +1442,16 @@
       const link = `${location.origin}${location.pathname}#join=${CoupleSync.inviteCode()}`;
       return `<div class="card">
         <h2>🔄 Sync between phones</h2>
-        <div class="sync-status ${st.state}">${dot} <b>${label}</b>${st.pending ? ` <span class="muted">(${st.pending} change${st.pending === 1 ? "" : "s"} waiting)</span>` : ""}${st.msg ? `<div class="small">${esc(st.msg)}</div>` : ""}</div>
+        <div class="sync-status ${st.state}">${dot} <b>${label}</b>${st.pending ? ` <span class="muted">(${st.pending} change${st.pending === 1 ? "" : "s"} waiting)</span>` : ""}${st.msg ? `<div class="small">${esc(st.msg)}</div>` : ""}
+          <div class="small muted" style="margin-top:4px">Last synced: ${st.lastSync ? fmtAgo(st.lastSync) : "not yet"}</div></div>
+        <div class="sync-code">Sync code <b>${esc(st.code)}</b><span class="small muted">Must be the same on both phones. If it's different, one phone tapped “Create sync” — disconnect it and join with the invite link instead.</span></div>
         <div class="grid" style="margin-top:12px">
           ${meSel}
           <label class="field">Invite link for the other phone<input type="text" id="invite-link" readonly value="${esc(link)}"/></label>
           <div class="row">
             <button class="btn sm" id="share-invite">📤 Share invite</button>
             <button class="btn ghost sm" id="copy-invite">📋 Copy</button>
-            <button class="btn ghost sm" id="sync-now">🔁 Reconnect</button>
+            <button class="btn ghost sm" id="sync-now">🔁 Sync now</button>
             <span class="spacer"></span>
             <button class="btn ghost sm" id="sync-leave">Disconnect</button>
           </div>
@@ -1484,10 +1486,12 @@
       <form id="sync-create" class="grid" style="margin-top:12px">
         ${meSel}
         <label class="field">Firebase database URL<input type="text" name="url" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://….firebasedatabase.app"/></label>
+        <p class="small" style="margin:0">⚠️ Only <b>one</b> phone taps Create. The other phone uses <b>Join</b> below.</p>
         <button class="btn" type="submit">✨ Create sync (I'm first)</button>
       </form>
       <div class="or">or</div>
       <form id="sync-join" class="grid">
+        <p class="small muted" style="margin:0">📱 iPhone tip: the home-screen app doesn't share data with Safari. Open the app from the home screen, then paste the invite link here.</p>
         <label class="field">Got an invite from your partner? Paste the link or code<input type="text" name="code" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://…#join=…"/></label>
         <button class="btn ghost" type="submit">🤝 Join my partner</button>
       </form>
@@ -1505,6 +1509,10 @@
     if (ui.tab === "settings" && !isTyping()) render();
   }
 
+  function fmtAgo(t) {
+    const s = Math.round((Date.now() - t) / 1000);
+    return s < 10 ? "just now" : s < 60 ? `${s} s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : fmtDate(ymd(new Date(t)), { day: "numeric", month: "short" });
+  }
   const isTyping = () => { const a = document.activeElement; return a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== "checkbox"; };
   let pendingRemoteRender = false;
   function applyRemoteState(s) {
@@ -1741,7 +1749,7 @@
       else navigator.clipboard?.writeText(url).then(() => toast("📋 Invite link copied — send it to your partner"));
       return;
     }
-    if (t.id === "sync-now") { CoupleSync.reconnect(); return toast("🔁 Reconnecting…"); }
+    if (t.id === "sync-now") { CoupleSync.reconnect(); return toast("🔁 Syncing…"); }
     if (t.id === "sync-leave") {
       if (!confirm("Stop syncing on this phone? Your data stays on this phone and on your partner's phone.")) return;
       CoupleSync.leave(); toast("Sync turned off on this phone"); return render();

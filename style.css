@@ -462,3 +462,5 @@ details.changes ul { margin: 6px 0 0; padding-left: 18px; }
 .guide-steps li { margin-bottom: 8px; }
 pre.code { background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px; padding: 10px; font-size: 12px; overflow-x: auto; margin: 8px 0 6px; }
 .or { text-align: center; color: var(--muted); font-weight: 800; margin: 12px 0; font-size: 13px; }
+.sync-code { margin-top: 10px; padding: 10px 12px; border-radius: 14px; border: 2px dashed var(--line); display: grid; gap: 2px; }
+.sync-code b { font-size: 22px; letter-spacing: 4px; font-family: ui-monospace, monospace; }

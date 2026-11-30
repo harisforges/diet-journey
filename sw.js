@@ -1,5 +1,5 @@
 // Offline support: cache the app shell, fall back to cache when offline.
-const CACHE = "diet-journey-v4";
+const CACHE = "diet-journey-v5";
 const ASSETS = ["./", "index.html", "style.css", "foods.js", "sync.js", "app.js", "manifest.webmanifest", "icon.svg"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS))); self.skipWaiting(); });
 self.addEventListener("activate", (e) => {
