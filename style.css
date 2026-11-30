@@ -464,3 +464,17 @@ pre.code { background: var(--surface-2); border: 1px solid var(--line); border-r
 .or { text-align: center; color: var(--muted); font-weight: 800; margin: 12px 0; font-size: 13px; }
 .sync-code { margin-top: 10px; padding: 10px 12px; border-radius: 14px; border: 2px dashed var(--line); display: grid; gap: 2px; }
 .sync-code b { font-size: 22px; letter-spacing: 4px; font-family: ui-monospace, monospace; }
+
+/* iOS Safari: date inputs ignore width:100% (native min-width) and centre their text */
+input[type="date"] {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 52px;
+  text-align: left;
+}
+input[type="date"]::-webkit-date-and-time-value { text-align: left; margin: 0; }
+input[type="date"]::-webkit-calendar-picker-indicator { opacity: .6; }
+label.field > input, label.field > select, label.field > textarea, .weight-input input { min-width: 0; max-width: 100%; }
