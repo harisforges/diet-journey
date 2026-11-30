@@ -7,6 +7,11 @@ A small web app for a couple to track a diet journey together. It's plain HTML, 
 - **⚖️ Weigh-ins every 2 weeks:** log both weights at once, with a countdown to the next weigh-in and a reminder when it's due or overdue.
 - **📈 Progress chart:** both of your weight lines, with dashed goal lines. Hover or tap to see the values for any date.
 - **🎯 Goal rings:** shows what % of the way to your goal weight you are, plus weight lost, change over the last 2 weeks and BMI.
+- **🎓 Beginner workout program that gets harder as you go:** 5 phases (Foundation → Build → Strength → Level Up → Athlete) over 16 levels. You move up one level each week you finish at least 2 of the 3 strength sessions; otherwise you repeat the level, so it never runs ahead of you. The exercises get harder over time, for example wall push-ups → table push-ups → knee push-ups → full push-ups, and brisk walks → walk-jog intervals → easy jog. Each exercise has a short how-to tip.
+  - **Weekly plan:** Mon Strength A · Tue light day (walk + stretch) · Wed Strength B · Thu cardio · Fri Strength A · Sat fun active day together · **Sun full rest**. There's an option for 2 full rest days (Thu + Sun).
+  - **Low-impact (knee-friendly) mode** swaps out jumping and jogging. It switches on automatically when BMI is 30 or above.
+  - Buttons for "too hard, go back a level" and "too easy, skip ahead".
+  - **📣 Coach card** on Home: today's and tomorrow's session for each of you (including rest days), what changed at the new level, and level-up messages with confetti.
 - **💪 Daily workout checklist:** each of you has your own routine, and you pick which days of the week each exercise happens. Tap to tick an exercise off and you get confetti 🎉.
 - **🔥 Streaks:** counts days in a row with every exercise done. Rest days don't break a streak.
 - **📆 5-week heatmap:** both of you in each day square (left half / right half). Tap a past day to fill it in.
@@ -17,7 +22,7 @@ A small web app for a couple to track a diet journey together. It's plain HTML, 
 - **📊 Weekly calories chart:** daily calories against your target, your total deficit for the week and how much fat that roughly equals.
 - **📚 Diet guide:** how fat loss works, a safe pace, protein, the Malaysian "suku-suku separuh" healthy plate, food swaps, fibre/sugar/salt, exercise, weigh-in tips, plateaus, sleep, doing it as a couple, and when to see a doctor.
 - **💧 Water tracker and 😊 mood** for each day.
-- **🏆 42 badges:** personal ones and team ones (*Power Couple*, *Watermelon Club* 🍉…).
+- **🏆 46 badges:** personal ones and team ones (*Power Couple*, *Watermelon Club* 🍉…).
 - **💞 Team total:** how much weight you've lost combined, shown as watermelons, cats or bowling balls.
 - Dark mode, kg/lb, daily motivational quote, works offline, and you can add it to your phone's home screen.
 

@@ -70,10 +70,14 @@
       weighIns: [], // {id, date, weights: {p1: kg, p2: kg}}
       routines: { p1: defaultRoutine(), p2: defaultRoutine() },
       log: {}, // { "YYYY-MM-DD": { p1: {done: [ids], water: n, mood: i}, p2: {...} } }
+      program: { p1: defaultProgram(), p2: defaultProgram() },
       food: {}, // { "YYYY-MM-DD": { p1: [ {id, meal, name, serving, qty, kcal, p, c, f, fib, sug, est} ] } }
       seenBadges: [],
     };
   }
+
+  function mondayOf(date) { const dow = parseYmd(date).getDay(); return addDays(date, dow === 0 ? -6 : 1 - dow); }
+  const defaultProgram = () => ({ on: true, start: mondayOf(todayStr()), adjust: 0, restDays: 1, lowImpact: null, seenLevel: null });
 
   function load() {
     try {
@@ -95,12 +99,15 @@
       routines: s.routines && s.routines.p1 && s.routines.p2 ? s.routines : d.routines,
       log: s.log || {},
       food: s.food || {},
+      program: { p1: { ...defaultProgram(), ...(s.program?.p1 || {}) }, p2: { ...defaultProgram(), ...(s.program?.p2 || {}) } },
       seenBadges: s.seenBadges || [],
     };
   }
 
   let state = load();
+  let levelCache = {};
   const save = () => {
+    levelCache = {};
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
     catch (e) { toast("⚠️ Couldn't save — storage may be full or blocked"); }
   };
@@ -156,7 +163,7 @@
     state.log[date] = state.log[date] || {};
     state.log[date][pid] = { ...dayLog(date, pid), ...patch };
   }
-  const scheduledFor = (pid, date) => state.routines[pid].filter((r) => r.days.includes(parseYmd(date).getDay()));
+  const scheduledFor = (pid, date) => programActive(pid, date) ? programDay(pid, date).items : state.routines[pid].filter((r) => r.days.includes(parseYmd(date).getDay()));
 
   function dayCompletion(pid, date) {
     const sched = scheduledFor(pid, date);
@@ -355,6 +362,193 @@
     return out;
   }
 
+  // ---------------------------------------------------------------- beginner program
+  // A 5-phase, progressive full-body plan for beginners. You level up one step for every
+  // week in which you finish at least 2 of the 3 strength sessions; otherwise you repeat the
+  // level. Low-impact (knee-friendly) variants swap out jumping and jogging.
+  const PHASES = [
+    { n: 1, name: "Foundation", emoji: "🌱", from: 1, blurb: "Learn the moves, build the habit. Easy on purpose." },
+    { n: 2, name: "Build", emoji: "🧱", from: 3, blurb: "More sets, proper squats and push-ups on a table." },
+    { n: 3, name: "Strength", emoji: "💪", from: 5, blurb: "New moves (lunges, rows, wall sits) and your first jog intervals." },
+    { n: 4, name: "Level Up", emoji: "⚡", from: 9, blurb: "Harder variations, longer holds, more cardio." },
+    { n: 5, name: "Athlete", emoji: "🏆", from: 13, blurb: "Real push-ups, single-leg work and continuous cardio. Keep adding reps!" },
+  ];
+  const MAX_LEVEL = 16;
+  const phaseOf = (lvl) => [...PHASES].reverse().find((ph) => lvl >= ph.from);
+  const pick = (lvl, arr) => arr[phaseOf(lvl).n - 1];
+  const bump = (lvl) => (lvl - phaseOf(lvl).from) % 2; // 0 or 1: 2nd week inside a phase is slightly harder
+
+  const PROGRAM_EX = {
+    warmup: (l) => ({ emoji: "🔥", name: "Warm-up", target: "5 min", how: "March on the spot, arm circles, hip circles, 10 easy squats." }),
+    squat: (l, low) => {
+      const v = pick(l, [["Chair squat (sit-to-stand)", 2, 8], ["Bodyweight squat", 3, 10], ["Bodyweight squat", 3, 15], ["Slow squat (3 s down)", 4, 15], low ? ["Pause squat (2 s at bottom)", 4, 15] : ["Jump squat", 3, 10]]);
+      return { emoji: "🦵", name: v[0], target: `${v[1]} × ${v[2] + bump(l) * 2}`, how: "Feet shoulder-width, push hips back, chest up, knees follow toes." };
+    },
+    push: (l) => {
+      const v = pick(l, [["Wall push-up", 2, 8], ["Incline push-up (table/counter)", 3, 8], ["Knee push-up", 3, 10], ["Push-up (knees if needed)", 3, 8], ["Push-up", 4, 10]]);
+      return { emoji: "🤸", name: v[0], target: `${v[1]} × ${v[2] + bump(l) * 2}`, how: "Body in a straight line, lower chest slowly, elbows ~45° from body." };
+    },
+    bridge: (l) => {
+      const v = pick(l, [["Glute bridge", 2, "10"], ["Glute bridge", 3, "12"], ["Glute bridge (2 s squeeze)", 3, "15"], ["Single-leg bridge", 3, "8/leg"], ["Single-leg bridge", 3, "12/leg"]]);
+      return { emoji: "🍑", name: v[0], target: `${v[1]} × ${v[2]}`, how: "Lie on back, knees bent, drive through heels, squeeze glutes at the top." };
+    },
+    plank: (l) => {
+      const v = pick(l, [["Knee plank", 2, 15], ["Plank", 3, 20], ["Plank", 3, 30], ["Plank", 3, 45], ["Plank", 3, 60]]);
+      return { emoji: "🧘", name: v[0], target: `${v[1]} × ${v[2] + bump(l) * 5} s`, how: "Elbows under shoulders, squeeze belly and glutes, don't let hips sag." };
+    },
+    calf: (l) => ({ emoji: "🦶", name: "Calf raises", target: `3 × ${15 + (l >= 9 ? 5 : 0)}`, how: "Rise onto toes slowly, hold 1 s, lower slowly. Hold a wall for balance." }),
+    climber: (l, low) => low
+      ? { emoji: "🧗", name: "Slow mountain climbers", target: `3 × ${20 + (l >= 13 ? 10 : 0)} s`, how: "Hands on a bench or floor, step knees in one at a time — no jumping." }
+      : { emoji: "🧗", name: "Mountain climbers", target: `3 × ${20 + (l >= 13 ? 10 : 0)} s`, how: "Plank position, drive knees to chest quickly, keep hips low." },
+    lunge: (l) => {
+      const v = pick(l, [["Step-up (stairs)", 2, "8/leg"], ["Split squat (static)", 2, "8/leg"], ["Reverse lunge", 3, "10/leg"], ["Walking lunge", 3, "12/leg"], ["Bulgarian split squat", 3, "10/leg"]]);
+      return { emoji: "🚶", name: v[0], target: `${v[1]} × ${v[2]}`, how: "Long stride, torso upright, front knee over mid-foot, push back up through the front heel." };
+    },
+    row: (l) => {
+      const v = pick(l, [["Superman hold", 2, "15 s"], ["Superman", 3, "10"], ["Towel / door row", 3, "10"], ["Backpack row", 3, "12"], ["Backpack row (heavier)", 4, "12"]]);
+      return { emoji: "🎒", name: v[0], target: `${v[1]} × ${v[2]}`, how: "Squeeze shoulder blades together and pull elbows back; keep neck long." };
+    },
+    core: (l) => {
+      const v = pick(l, [["Dead bug", 2, "6/side"], ["Dead bug", 2, "8/side"], ["Dead bug", 3, "10/side"], ["Side plank", 3, "20 s/side"], ["Side plank", 3, "30 s/side"]]);
+      return { emoji: "🐞", name: v[0], target: `${v[1]} × ${v[2]}`, how: "Lower back pressed into the floor; move slowly and breathe out as you reach." };
+    },
+    wallsit: (l) => ({ emoji: "🧱", name: "Wall sit", target: `3 × ${l >= 13 ? 60 : l >= 9 ? 45 : 30} s`, how: "Back flat on the wall, thighs as close to parallel as comfortable." }),
+    burpee: (l, low) => low
+      ? { emoji: "🙌", name: "Step-back burpee (no jump)", target: `3 × ${8 + (l >= 13 ? 4 : 0)}`, how: "Squat, step feet back to plank, step in, stand tall. Smooth, no jumping." }
+      : { emoji: "🙌", name: "Burpee", target: `3 × ${8 + (l >= 13 ? 4 : 0)}`, how: "Squat, jump or step back to plank, return, jump up. Go at your own pace." },
+    cooldown: () => ({ emoji: "🙆", name: "Cool-down stretch", target: "5 min", how: "Hold each stretch 20–30 s: thighs, hips, chest, shoulders. Breathe slowly." }),
+    walk: (l) => ({ emoji: "🚶", name: "Easy walk", target: `${pick(l, [20, 25, 30, 35, 40])} min`, how: "Relaxed pace — you should be able to chat comfortably. Walk together after dinner!" }),
+    mobility: () => ({ emoji: "🧘", name: "Stretch & mobility", target: "10 min", how: "Gentle full-body stretch or a beginner yoga video. Nothing should hurt." }),
+    cardio: (l, low) => {
+      const [name, target] = low
+        ? pick(l, [["Brisk walk", "20 min"], ["Brisk walk", "30 min"], ["Fast walk with hills/stairs", "30 min"], ["Cycling or swimming", "35 min"], ["Cycling or swimming", "40 min"]])
+        : pick(l, [["Brisk walk", "20 min"], ["Brisk walk", "30 min"], ["Walk–jog intervals", "1 min jog / 2 min walk × 6"], ["Jog–walk intervals", "2 min jog / 1 min walk × 8"], ["Easy jog", "20–25 min"]]);
+      return { emoji: "🏃", name, target, how: "Start with 5 min easy walking. Moderate effort: you can talk but not sing." };
+    },
+    fun: () => ({ emoji: "💞", name: "Active date together", target: "30–45 min", how: "Anything you enjoy: walk in the park, cycling, swimming, badminton, a hike, dancing." }),
+  };
+
+  const DAY_TYPES = {
+    A: { emoji: "💪", name: "Strength A", kind: "strength", desc: "Full body — legs, push & core.", ex: (l) => ["warmup", "squat", "push", "bridge", "plank", ...(l >= 5 ? ["calf"] : []), ...(l >= 9 ? ["climber"] : []), "cooldown"] },
+    B: { emoji: "🏋️", name: "Strength B", kind: "strength", desc: "Full body — lunges, back & core.", ex: (l) => ["warmup", "lunge", "row", "core", ...(l >= 5 ? ["wallsit"] : []), ...(l >= 9 ? ["burpee"] : []), "cooldown"] },
+    cardio: { emoji: "🏃", name: "Cardio day", kind: "light", desc: "Get the heart going — moderate effort.", ex: () => ["cardio", "mobility"] },
+    light: { emoji: "🚶", name: "Light day (active recovery)", kind: "light", desc: "Easy movement helps sore muscles recover. Keep it gentle!", ex: () => ["walk", "mobility"] },
+    fun: { emoji: "💞", name: "Fun active day", kind: "light", desc: "Move together, any way you like.", ex: () => ["fun", "mobility"] },
+    rest: { emoji: "😴", name: "Full rest day", kind: "rest", desc: "No training today — muscles grow while you rest.", ex: () => [] },
+  };
+  // Sunday=0 … Saturday=6
+  const WEEK_PLAN = { 1: "A", 2: "light", 3: "B", 4: "cardio", 5: "A", 6: "fun", 0: "rest" };
+  const WEEK_PLAN_MORE_REST = { 1: "A", 2: "light", 3: "B", 4: "rest", 5: "A", 6: "fun", 0: "rest" };
+
+  const prog = (pid) => state.program[pid];
+  const programActive = (pid, date) => prog(pid)?.on && date >= prog(pid).start;
+
+  function lowImpact(pid) {
+    const pr = prog(pid);
+    if (pr.lowImpact != null) return pr.lowImpact;
+    const b = personStats(pid).bmi;
+    return b != null && b >= 30; // auto knee-friendly for higher body weights
+  }
+  const dayTypeKey = (pid, date) => (prog(pid).restDays === 2 ? WEEK_PLAN_MORE_REST : WEEK_PLAN)[parseYmd(date).getDay()];
+
+  function programItems(pid, date, lvl) {
+    const low = lowImpact(pid);
+    return DAY_TYPES[dayTypeKey(pid, date)].ex(lvl).map((k) => ({ id: "pg-" + k, key: k, ...PROGRAM_EX[k](lvl, low) }));
+  }
+
+  function strengthDone(pid, weekStart, lvl) {
+    let n = 0;
+    for (let i = 0; i < 7; i++) {
+      const d = addDays(weekStart, i);
+      if (DAY_TYPES[dayTypeKey(pid, d)].kind !== "strength") continue;
+      const items = programItems(pid, d, lvl);
+      const done = dayLog(d, pid).done.filter((id) => items.some((it) => it.id === id)).length;
+      if (done / items.length >= 0.6) n++;
+    }
+    return n;
+  }
+  const strengthPerWeek = (pid) => [0, 1, 2, 3, 4, 5, 6].filter((d) => DAY_TYPES[(prog(pid).restDays === 2 ? WEEK_PLAN_MORE_REST : WEEK_PLAN)[d]].kind === "strength").length;
+
+  function levelAt(pid, date) {
+    const pr = prog(pid);
+    if (!pr?.on || date < pr.start) return null;
+    const target = mondayOf(date);
+    const key = pid + "|" + target;
+    if (levelCache[key] != null) return levelCache[key];
+    let lvl = clamp(1 + (pr.adjust || 0), 1, MAX_LEVEL);
+    for (let ws = pr.start; ws < target; ws = addDays(ws, 7)) {
+      if (ws > todayStr()) break;
+      levelCache[pid + "|" + ws] = lvl;
+      if (strengthDone(pid, ws, lvl) >= 2) lvl = Math.min(MAX_LEVEL, lvl + 1);
+    }
+    return (levelCache[key] = lvl);
+  }
+
+  function programDay(pid, date) {
+    const lvl = levelAt(pid, date);
+    const type = DAY_TYPES[dayTypeKey(pid, date)];
+    return { lvl, phase: phaseOf(lvl), type, items: programItems(pid, date, lvl) };
+  }
+
+  // What changed vs. the previous level (for the "new this week" message)
+  function levelChanges(pid, lvl) {
+    if (lvl <= 1) return [];
+    const low = lowImpact(pid), out = [];
+    for (const t of ["A", "B", "cardio", "light"]) {
+      const now = DAY_TYPES[t].ex(lvl), before = DAY_TYPES[t].ex(lvl - 1);
+      for (const k of now) {
+        const a = PROGRAM_EX[k](lvl, low), b = before.includes(k) ? PROGRAM_EX[k](lvl - 1, low) : null;
+        if (!b) out.push(`🆕 ${a.name} — ${a.target}`);
+        else if (a.name !== b.name || a.target !== b.target) out.push(`⬆️ ${b.name} ${b.target} → ${a.name !== b.name ? a.name + " " : ""}${a.target}`);
+      }
+    }
+    return [...new Set(out)];
+  }
+
+  function checkLevelUps() {
+    for (const p of state.people) {
+      const pr = prog(p.id);
+      if (!pr?.on) continue;
+      const lvl = levelAt(p.id, todayStr());
+      if (pr.seenLevel == null) { pr.seenLevel = lvl; save(); continue; }
+      if (lvl > pr.seenLevel) {
+        const newPhase = phaseOf(lvl).n !== phaseOf(pr.seenLevel).n;
+        pr.seenLevel = lvl; save();
+        setTimeout(() => {
+          toast(newPhase ? `🎓 ${p.name} unlocked Phase ${phaseOf(lvl).n}: ${phaseOf(lvl).name} ${phaseOf(lvl).emoji}!` : `⬆️ ${p.name} levelled up to Level ${lvl}! Workouts got a bit harder 💪`, 4000);
+          confetti(newPhase ? 220 : 120);
+        }, 600);
+      } else if (lvl < pr.seenLevel) { pr.seenLevel = lvl; save(); }
+    }
+  }
+
+  // Coach messages for the home screen: what's on today/tomorrow and what changed.
+  function coachMessages() {
+    const out = [];
+    const t = todayStr(), tm = addDays(t, 1);
+    for (const p of state.people) {
+      if (!programActive(p.id, t)) continue;
+      const d = programDay(p.id, t), n = programDay(p.id, tm);
+      const comp = dayCompletion(p.id, t);
+      let msg = `<b>${esc(p.emoji)} ${esc(p.name)} — today: ${d.type.emoji} ${d.type.name}.</b> `;
+      if (d.type.kind === "rest") msg += "Totally rest today: sleep well, eat your protein, maybe a gentle stroll. ";
+      else if (comp.ratio === 1) msg += "Done for today — great job! 🎉 ";
+      else msg += `${d.type.desc} (${comp.done}/${comp.total} done) `;
+      msg += `<span class="muted">Tomorrow: ${n.type.emoji} ${n.type.name}.</span>`;
+      out.push({ pid: p.id, html: msg });
+      const prev = levelAt(p.id, addDays(t, -7));
+      if (prev != null && d.lvl > prev && daysBetween(mondayOf(t), t) <= 2) {
+        const ch = levelChanges(p.id, d.lvl).slice(0, 3);
+        out.push({ pid: p.id, html: `<b>⬆️ New this week for ${esc(p.name)} (Level ${d.lvl}):</b> ${ch.join(" · ") || "slightly harder sessions"}` });
+      }
+      if (prev != null && d.lvl === prev && daysBetween(mondayOf(t), t) <= 2 && d.lvl < MAX_LEVEL && t > addDays(prog(p.id).start, 6) && strengthDone(p.id, mondayOf(addDays(t, -7)), prev) < 2)
+        out.push({ pid: p.id, html: `<b>🔁 ${esc(p.name)} is repeating Level ${d.lvl} this week.</b> <span class="muted">Totally fine! Finish 2 strength sessions to move up.</span>` });
+    }
+    const types = state.people.filter((p) => programActive(p.id, tm)).map((p) => programDay(p.id, tm).type.kind);
+    if (types.length === 2 && types.every((k) => k === "rest")) out.push({ html: "😴 <b>Tomorrow is a full rest day for both of you.</b> Plan something relaxing together!" });
+    return out;
+  }
+
   // ---------------------------------------------------------------- badges
   function badgeDefs(pid) {
     const s = personStats(pid);
@@ -377,6 +571,8 @@
       { key: "ex50", emoji: "💪", name: "Fifty Moves", desc: "Tick off 50 exercises", got: totalExercises(pid) >= 50 },
       { key: "days20", emoji: "🏅", name: "Full Days ×20", desc: "Complete 20 full workout days", got: completedDays(pid) >= 20 },
       { key: "water", emoji: "💧", name: "Hydration Hero", desc: "Hit your water goal 7 days", got: hydratedDays(pid) >= 7 },
+      { key: "grad", emoji: "🎓", name: "Graduate", desc: "Finish Foundation (reach Phase 2)", got: (levelAt(pid, todayStr()) || 0) >= 3 },
+      { key: "lvl9", emoji: "🚀", name: "Level Up", desc: "Reach Phase 4 of the program", got: (levelAt(pid, todayStr()) || 0) >= 9 },
       { key: "log7", emoji: "📝", name: "Food Diary", desc: "Log 2+ meals on 7 days", got: foodDays(pid).length >= 7 },
       { key: "prot5", emoji: "🍗", name: "Protein Pro", desc: "Hit your protein target 5 days", got: nutritionDays(pid, "protein") >= 5 },
       { key: "zone7", emoji: "🥗", name: "In the Zone", desc: "Within ±10% of calorie target 7 days", got: nutritionDays(pid, "zone") >= 7 },
@@ -404,6 +600,7 @@
   }
 
   function checkNewBadges() {
+    checkLevelUps();
     const fresh = allBadges().filter((b) => b.got && !state.seenBadges.includes(b.id));
     if (!fresh.length) return;
     state.seenBadges.push(...fresh.map((b) => b.id));
@@ -679,6 +876,7 @@
           <div style="flex:1"><h3 style="margin:0">${cd.title}</h3><div class="small muted">${cd.sub}</div></div>
           <button class="btn sm" data-goto="weigh">Log ⚖️</button>
         </div>
+        ${(() => { const cm = coachMessages(); return cm.length ? `<div class="card coach"><h2>📣 Coach says</h2>${cm.map((m) => `<div class="coach-msg" ${m.pid ? `style="${pcStyle(m.pid)}"` : ""}>${m.html}</div>`).join("")}<button class="btn sm ghost" data-goto="workout" style="margin-top:8px">See today's workout ›</button></div>` : ""; })()}
         <div class="grid grid-2">${personCards}</div>
         <div class="card team">
           <h2>💞 Team total</h2>
@@ -775,10 +973,15 @@
       const done = log.done.includes(r.id);
       return `<button class="exercise ${done ? "done" : ""}" data-toggle-ex="${r.id}">
         <span class="ex-emoji">${esc(r.emoji)}</span>
-        <span><div class="ex-name">${esc(r.name)}</div><div class="ex-target">${esc(r.target)}</div></span>
+        <span><div class="ex-name">${esc(r.name)}</div><div class="ex-target">${esc(r.target)}</div>${r.how ? `<div class="ex-how">${esc(r.how)}</div>` : ""}</span>
         <span class="check">${done ? "✓" : ""}</span>
       </button>`;
-    }).join("") : `<div class="empty"><span class="e">😴</span>Rest day! Nothing scheduled. Recover well.</div>`;
+    }).join("") : `<div class="rest-card">
+        <span class="e">😴</span><b>Full rest day — no workout today.</b>
+        <ul><li>Rest is when your muscles repair and get stronger.</li><li>Sleep 7–9 hours and drink your water 💧</li><li>Keep hitting your protein target 🍗</li><li>Optional: a gentle stroll or light stretch if you feel stiff — no pressure.</li></ul>
+      </div>`;
+    const pa = programActive(pid, date);
+    const pd = pa ? programDay(pid, date) : null;
 
     const water = Array.from({ length: state.settings.waterGoal }, (_, i) => `<button class="glass ${i < log.water ? "full" : ""}" data-water="${i + 1}" aria-label="${i + 1} glasses"></button>`).join("");
     const mood = MOODS.map((m, i) => `<button class="${log.mood === i ? "active" : ""}" data-mood="${i}" aria-label="mood ${i + 1}">${m}</button>`).join("");
@@ -793,12 +996,14 @@
     return `
       <div class="grid" style="${pcStyle(pid)}">
         <div class="seg">${seg}</div>
+        ${programCard(pid)}
         <div class="card">
           <div class="date-nav">
             <button class="icon-btn" data-shift-day="-1" aria-label="Previous day">‹</button>
             <div class="date-label">${isToday ? "Today" : fmtDate(date, { weekday: "long" })}<div class="small muted">${fmtDate(date, { day: "numeric", month: "long", year: "numeric" })}</div></div>
             <button class="icon-btn" data-shift-day="1" ${isToday ? "disabled style='opacity:.3'" : ""} aria-label="Next day">›</button>
           </div>
+          ${pd ? `<div class="day-banner ${pd.type.kind}"><span class="db-emoji">${pd.type.emoji}</span><div><b>${pd.type.name}</b><div class="small">${pd.type.desc}${pd.type.kind === "light" ? " You should be able to chat the whole time." : ""}</div></div></div>` : ""}
           <div style="margin:14px 0 12px">
             <div class="row small" style="margin-bottom:4px"><b>${comp.total ? (comp.ratio === 1 ? "All done! 🎉" : `${comp.done} of ${comp.total} done`) : "Rest day"}</b><span class="spacer"></span><span class="pill">🔥 ${streak(pid)} day streak</span></div>
             <div class="progress"><div style="width:${comp.total ? comp.ratio * 100 : 0}%"></div></div>
@@ -819,7 +1024,8 @@
           <h2>📆 Last 5 weeks</h2>
           ${heatmap(date)}
         </div>
-        <div class="card">
+        ${prog(pid).on ? "" : `<div class="card row"><div style="flex:1"><b>🎓 Want a guided plan?</b><div class="small muted">A beginner program that gets harder as you get fitter, with rest days built in.</div></div><button class="btn sm" data-prog="on">Start program</button></div>`}
+        ${prog(pid).on ? "" : `<div class="card">
           <h2>🛠️ ${esc(p.name)}'s routine</h2>
           <p class="small muted" style="margin-top:-4px">Tap the days to choose when each exercise happens.</p>
           ${routineRows || `<div class="empty">No exercises yet — add one below.</div>`}
@@ -829,8 +1035,42 @@
             <input type="text" name="target" placeholder="Target (3 × 20)" maxlength="20"/>
             <button class="btn" type="submit">Add</button>
           </form>
-        </div>
+        </div>`}
       </div>`;
+  }
+
+  function programCard(pid) {
+    const pr = prog(pid);
+    if (!pr.on) return "";
+    const t = todayStr(), lvl = levelAt(pid, t), ph = phaseOf(lvl);
+    const done = strengthDone(pid, mondayOf(t), lvl);
+    const need = Math.min(2, strengthPerWeek(pid));
+    const week = Math.floor(daysBetween(pr.start, t) / 7) + 1;
+    const changes = levelChanges(pid, lvl);
+    const week7 = [1, 2, 3, 4, 5, 6, 0].map((dow) => {
+      const d = addDays(mondayOf(t), dow === 0 ? 6 : dow - 1);
+      const ty = DAY_TYPES[dayTypeKey(pid, d)];
+      const c = dayCompletion(pid, d);
+      return `<div class="wk-day ${d === t ? "today" : ""} ${c.ratio === 1 ? "done" : ""} ${ty.kind}" title="${ty.name}"><span>${DOW[dow][0]}</span><b>${c.ratio === 1 ? "✓" : ty.emoji}</b></div>`;
+    }).join("");
+    return `<div class="card program">
+      <div class="row"><h2 style="margin:0">${ph.emoji} Beginner program</h2><span class="spacer"></span><span class="pill">Week ${week} · Level ${lvl}/${MAX_LEVEL}</span></div>
+      <div class="phase-bar">${PHASES.map((x) => `<div class="${x.n < ph.n ? "past" : x.n === ph.n ? "now" : ""}" title="Phase ${x.n}: ${x.name}"><span>${x.emoji}</span></div>`).join("")}</div>
+      <div><b>Phase ${ph.n}: ${ph.name}</b> <span class="small muted">— ${ph.blurb}</span></div>
+      <div class="wk">${week7}</div>
+      <div class="small" style="margin-top:8px">${lvl >= MAX_LEVEL ? "🏆 Top level! Keep adding reps or a backpack with books for extra weight." :
+        done >= need ? `✅ <b>${done} strength sessions done</b> this week — you'll level up next Monday! 🎉` :
+        `💪 <b>${done}/${need} strength sessions</b> done this week. Finish ${need} to level up next Monday.`}</div>
+      ${changes.length && lvl > 1 ? `<details class="changes" data-keep="lvl-changes"><summary class="small"><b>What's new at Level ${lvl}</b> (${changes.length})</summary><ul class="small">${changes.map((c) => `<li>${esc(c)}</li>`).join("")}</ul></details>` : ""}
+      <details class="changes" data-keep="prog-settings"><summary class="small"><b>⚙️ Program settings</b></summary>
+        <div class="grid" style="margin-top:8px">
+          <label class="check-row small"><input type="checkbox" id="low-impact" ${lowImpact(pid) ? "checked" : ""}/><span><b>Low-impact / knee-friendly</b> (no jumping or jogging)${pr.lowImpact == null && lowImpact(pid) ? " <span class='muted'>— auto-on based on BMI</span>" : ""}</span></label>
+          <label class="field">Rest days<select id="rest-days"><option value="1" ${pr.restDays !== 2 ? "selected" : ""}>1 full rest day (Sun) + light days</option><option value="2" ${pr.restDays === 2 ? "selected" : ""}>2 full rest days (Thu + Sun)</option></select></label>
+          <div class="row"><button class="btn ghost sm" data-prog="adjust:-1">😮‍💨 Too hard — go back a level</button><button class="btn ghost sm" data-prog="adjust:1">🚀 Too easy — skip ahead</button></div>
+          <button class="btn ghost sm" data-prog="off" style="justify-self:start">Switch to my own routine</button>
+        </div>
+      </details>
+    </div>`;
   }
 
   function kcalRing(eaten, target, pid) {
@@ -1187,7 +1427,9 @@
     const view = $("#view");
     const scroll = window.scrollY;
     const fn = { home: viewHome, weigh: viewWeigh, eat: viewEat, guide: viewGuide, workout: viewWorkout, badges: viewBadges, settings: viewSettings }[ui.tab];
+    const keepOpen = [...view.querySelectorAll("details[data-keep][open]")].map((d) => d.dataset.keep);
     view.innerHTML = fn();
+    keepOpen.forEach((k) => view.querySelector(`details[data-keep="${k}"]`)?.setAttribute("open", ""));
     if (opts.animate) { view.classList.remove("view-enter"); void view.offsetWidth; view.classList.add("view-enter"); window.scrollTo(0, 0); }
     else window.scrollTo(0, scroll);
     document.querySelectorAll(".tabbar button").forEach((b) => b.classList.toggle("active", b.dataset.tab === (ui.tab === "guide" ? "eat" : ui.tab)));
@@ -1303,6 +1545,27 @@
       save(); vibrate(); return render();
     }
 
+    if (ds.prog) {
+      const pr = prog(ui.person);
+      const [act, val] = ds.prog.split(":");
+      if (act === "adjust") {
+        const before = levelAt(ui.person, todayStr());
+        pr.adjust = (pr.adjust || 0) + +val;
+        levelCache = {};
+        const after = levelAt(ui.person, todayStr());
+        if (after === before) { pr.adjust -= +val; return toast(+val < 0 ? "Already at the first level 🙂" : "Already at the top level 🏆"); }
+        pr.seenLevel = after;
+        save();
+        toast(+val < 0 ? `Back to Level ${after}. Listen to your body — no shame in that 🤗` : `Skipped ahead to Level ${after} 🚀`, 3000);
+      } else if (act === "off") {
+        if (!confirm("Switch to your own custom routine? You can restart the program any time.")) return;
+        pr.on = false; save(); toast("Switched to your own routine");
+      } else if (act === "on") {
+        Object.assign(pr, { on: true, start: mondayOf(todayStr()), seenLevel: null }); save();
+        toast("🎓 Beginner program started! Week 1 starts now.", 3000); confetti(100);
+      }
+      return render();
+    }
     if (ds.meal) { ui.meal = ds.meal; ui.draft = $("#food-text")?.value || ""; return render(); }
     if (ds.quick) {
       const it = ui.recent[+ds.quick];
@@ -1452,6 +1715,8 @@
     const t = e.target;
     if (t.id === "unit-sel") { state.settings.unit = t.value; save(); return render(); }
     if (t.id === "theme-sel") { state.settings.theme = t.value; save(); applyTheme(); return render(); }
+    if (t.id === "low-impact") { prog(ui.person).lowImpact = t.checked; save(); toast(t.checked ? "🦵 Knee-friendly versions on" : "Full versions on"); return render(); }
+    if (t.id === "rest-days") { prog(ui.person).restDays = +t.value; save(); toast(+t.value === 2 ? "😴 Thursday is now a full rest day too" : "Thursday is a cardio day again"); return render(); }
     if (t.id === "water-goal") { state.settings.waterGoal = clamp(parseInt(t.value) || 8, 1, 16); save(); return render(); }
     if (t.name === "date" && t.closest("#weigh-form")) { ui.date = t.value || todayStr(); return render(); }
     if (t.id === "import-file" && t.files[0]) {
@@ -1488,6 +1753,7 @@
   if (TABS.includes(initial)) ui.tab = initial;
   applyTheme();
   render({ animate: true });
+  checkLevelUps();
   // Mark already-earned badges as seen on first load so we don't spam celebrations.
   if (!state.seenBadges.length) { state.seenBadges = allBadges().filter((b) => b.got).map((b) => b.id); save(); }
 
