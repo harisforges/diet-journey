@@ -9,6 +9,8 @@ A small web app for a couple to track a diet journey together. It's plain HTML, 
 - **🎯 Goal rings:** shows what % of the way to your goal weight you are, plus weight lost, change over the last 2 weeks and BMI.
 - **🎓 Beginner workout program that gets harder as you go:** 5 phases (Foundation → Build → Strength → Level Up → Athlete) over 16 levels. You move up one level each week you finish at least 2 of the 3 strength sessions; otherwise you repeat the level, so it never runs ahead of you. The exercises get harder over time, for example wall push-ups → table push-ups → knee push-ups → full push-ups, and brisk walks → walk-jog intervals → easy jog. Each exercise has a short how-to tip.
   - **Weekly plan:** Mon Strength A · Tue light day (walk + stretch) · Wed Strength B · Thu cardio · Fri Strength A · Sat fun active day together · **Sun full rest**. There's an option for 2 full rest days (Thu + Sun).
+  - **Treadmill days (Tue light walk, Thu cardio)** give exact settings that progress by phase, e.g. *30 min · 5.0 km/h · 4–5% incline*, starting with a separate speed for each of you. **Strength days** use your yoga mat and **kettlebell** (goblet squats, deadlifts, rows, presses, swings). Set your bell weight and it shows on every exercise. **Saturday is a home session together** (kettlebell circuit + partner yoga), so no crowds.
+  - **Gym time setting** (early morning / before the evening rush / late evening). The coach tells you when to hit the condo gym's treadmill while it's quiet.
   - **Low-impact (knee-friendly) mode** swaps out jumping and jogging. It switches on automatically when BMI is 30 or above.
   - Buttons for "too hard, go back a level" and "too easy, skip ahead".
   - **📣 Coach card** on Home: today's and tomorrow's session for each of you (including rest days), what changed at the new level, and level-up messages with confetti.
@@ -20,7 +22,7 @@ A small web app for a couple to track a diet journey together. It's plain HTML, 
 - **🎯 Weight goals:** set a goal weight and pace and the app shows the date you'd reach your goal at that pace.
 - **🩺 Diet health check:** looks at the last week and warns about eating too little, a deficit that is too big, low protein, fibre or fat, high sugar (and which foods it came from), and losing weight too fast. It also compares how much weight your food log says you should have lost with what the scale shows, and spots plateaus.
 - **📊 Weekly calories chart:** daily calories against your target, your total deficit for the week and how much fat that roughly equals.
-- **📚 Diet guide:** how fat loss works, a safe pace, protein, the Malaysian "suku-suku separuh" healthy plate, food swaps, fibre/sugar/salt, exercise, weigh-in tips, plateaus, sleep, doing it as a couple, and when to see a doctor.
+- **📚 Diet guide:** how fat loss works, a safe pace, protein, the Malaysian "suku-suku separuh" healthy plate, food swaps, fibre/sugar/salt, exercise, treadmill settings and quiet gym times, kettlebell weights and what to buy, weigh-in tips, plateaus, sleep, doing it as a couple, and when to see a doctor.
 - **💧 Water tracker and 😊 mood** for each day.
 - **🏆 46 badges:** personal ones and team ones (*Power Couple*, *Watermelon Club* 🍉…).
 - **💞 Team total:** how much weight you've lost combined, shown as watermelons, cats or bowling balls.
