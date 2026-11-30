@@ -432,7 +432,7 @@
       const v = pick(l, [[20, [4.5, 5.0], 1], [25, [4.8, 5.3], 2], [30, [5.0, 5.5], 3], [35, [5.0, 5.5], 4], [40, [5.2, 5.8], 5]]);
       return { emoji: "🚶", name: "Easy treadmill walk", target: `${v[0]} min · ${spd(c, v[1])} km/h · ${v[2]}% incline`, how: `Easy, chatty pace — you should be able to talk in full sentences. ${TREAD_HOW}` };
     },
-    mobility: () => ({ emoji: "🧘", name: "Stretch & mobility (on the mat)", target: "10 min", how: "Gentle full-body stretch or a beginner yoga video. Nothing should hurt." }),
+    mobility: () => ({ emoji: "🧘", name: "Stretch & mobility (on the mat)", target: "10 min", how: "Gentle full-body stretch or a beginner yoga video — include a butterfly stretch and a kneeling hip-flexor stretch (30 s each side) to open up the hips. Nothing should hurt." }),
     cardio: (l, low, c) => {
       const plans = low
         ? [["Brisk treadmill walk", `20 min · ${spd(c, [5.0, 5.5])} km/h · 2% incline`],
@@ -458,15 +458,29 @@
       ]);
       return { emoji: "🏠", name, target: `${target} · ${kbLabel(c)}`, how: "At home on your yoga mats — no crowds. Rest 60–90 s between rounds. One bell? Take turns: one works, one rests and cheers 📣" };
     },
+    kegel: (l) => {
+      const v = pick(l, [
+        ["3 × 10 · squeeze 3 s, relax 3 s (lying down)", "Start lying down."],
+        ["3 × 10 · squeeze 5 s, relax 5 s (seated)", "Now do them seated."],
+        ["3 × 10 · squeeze 8 s + 10 quick pulses (standing)", "Now standing, plus quick pulses."],
+        ["3 × 10 · squeeze 10 s + 10 quick pulses", "Any position — e.g. while brushing teeth or at a red light."],
+        ["3 × 12 · squeeze 10 s + 15 quick pulses", "Any position, any time of day."],
+      ]);
+      return { emoji: "🌀", name: "Pelvic floor (Kegels)", target: v[0], how: `Gently lift and squeeze the muscles you'd use to hold in pee and wind, then fully let go — the relax is as important as the squeeze. Keep breathing; don't clench your bum, thighs or belly. ${v[1]} Don't practise while actually peeing. Great for core strength and bladder control.` };
+    },
+    floorpress: (l, low, c) => {
+      const v = pick(l, [null, ["KB floor press", 3, "8/side"], ["KB floor press", 3, "10/side"], ["KB floor press", 3, "12/side"], ["KB floor press (heavier)", 4, "10/side"]]) || ["KB floor press", 3, "8/side"];
+      return { emoji: "🫸", name: v[0], target: `${v[1]} × ${v[2]} · ${kbLabel(c)}`, how: "Lie on the mat, knees bent, bell in one hand with the elbow on the floor. Press straight up over your chest, lower slowly until the elbow touches. Builds the chest muscles that lift and support the upper body." };
+    },
     yoga: () => ({ emoji: "🧘", name: "Yoga & partner stretch", target: "15 min", how: "Follow a beginner yoga video together, or partner stretches: seated forward fold, back-to-back twist, assisted hamstring stretch." }),
   };
 
   const DAY_TYPES = {
-    A: { emoji: "💪", name: "Strength A", kind: "strength", where: "🏠 Home on the mat with your kettlebell (or the condo gym)", desc: "Full body — legs, push & core.", ex: (l) => ["warmup", "squat", "push", "bridge", "plank", ...(l >= 5 ? ["press"] : []), ...(l >= 9 ? ["climber"] : []), "cooldown"] },
-    B: { emoji: "🏋️", name: "Strength B", kind: "strength", where: "🏠 Home on the mat with your kettlebell (or the condo gym)", desc: "Full body — lunges, hinge, back & core.", ex: (l) => ["warmup", "lunge", ...(l >= 3 ? ["deadlift"] : []), "row", "core", ...(l >= 5 ? ["wallsit"] : []), ...(l >= 9 ? ["swing"] : []), "cooldown"] },
-    cardio: { emoji: "🏃", name: "Treadmill cardio day", kind: "light", gym: true, where: "🏢 Condo gym — treadmill", desc: "Get the heart going — moderate effort.", ex: () => ["cardio", "mobility"] },
-    light: { emoji: "🚶", name: "Light day (easy treadmill walk)", kind: "light", gym: true, where: "🏢 Condo gym — treadmill", desc: "Easy movement helps sore muscles recover. Keep it gentle!", ex: () => ["walk", "mobility"] },
-    fun: { emoji: "🏠", name: "Weekend home session together", kind: "light", where: "🏠 Home together — no crowds needed", desc: "Kettlebell circuit + yoga stretch, side by side on your mats.", ex: () => ["homeflow", "yoga"] },
+    A: { emoji: "💪", name: "Strength A", kind: "strength", where: "🏠 Home on the mat with your kettlebell (or the condo gym)", desc: "Full body — legs, push & core.", ex: (l) => ["warmup", "squat", "push", "bridge", "plank", ...(l >= 5 ? ["press"] : []), ...(l >= 9 ? ["climber"] : []), "cooldown", "kegel"] },
+    B: { emoji: "🏋️", name: "Strength B", kind: "strength", where: "🏠 Home on the mat with your kettlebell (or the condo gym)", desc: "Full body — lunges, hinge, back & core.", ex: (l) => ["warmup", "lunge", ...(l >= 3 ? ["deadlift"] : []), "row", ...(l >= 3 ? ["floorpress"] : []), "core", ...(l >= 5 ? ["wallsit"] : []), ...(l >= 9 ? ["swing"] : []), "cooldown", "kegel"] },
+    cardio: { emoji: "🏃", name: "Treadmill cardio day", kind: "light", gym: true, where: "🏢 Condo gym — treadmill", desc: "Get the heart going — moderate effort.", ex: () => ["cardio", "mobility", "kegel"] },
+    light: { emoji: "🚶", name: "Light day (easy treadmill walk)", kind: "light", gym: true, where: "🏢 Condo gym — treadmill", desc: "Easy movement helps sore muscles recover. Keep it gentle!", ex: () => ["walk", "mobility", "kegel"] },
+    fun: { emoji: "🏠", name: "Weekend home session together", kind: "light", where: "🏠 Home together — no crowds needed", desc: "Kettlebell circuit + yoga stretch, side by side on your mats.", ex: () => ["homeflow", "yoga", "kegel"] },
     rest: { emoji: "😴", name: "Full rest day", kind: "rest", where: "", desc: "No training today — muscles grow while you rest.", ex: () => [] },
   };
   const GYM_SLOTS = {
