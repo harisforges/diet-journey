@@ -47,6 +47,13 @@
   const fmtDate = (s, opts = { day: "numeric", month: "short" }) => parseYmd(s).toLocaleDateString(undefined, opts);
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const fmtN = (n) => Math.round(n).toLocaleString();
+  // "Muhammad Haris Haikal" -> "Haris", "Nur Aina Sofea" -> "Aina" (skips common name prefixes)
+  const NAME_PREFIX = /^(muhammad|muhamad|mohd|mohamad|mohammad|mohamed|muhd|md|nur|nurul|siti|ahmad|abdul|abd|wan|nik|syed|sharifah|tengku|che|mr|mrs|ms|dr)$/i;
+  function shortName(n) {
+    const w = String(n).trim().split(/\s+/);
+    const pick = w.length > 1 && NAME_PREFIX.test(w[0]) ? w[1] : w[0];
+    return pick.length > 9 ? pick.slice(0, 8) + "…" : pick;
+  }
 
   // ---------------------------------------------------------------- state
   function defaultRoutine() {
@@ -766,7 +773,7 @@
     if (!all.length) {
       return `<div class="empty"><span class="e">📈</span>Your progress chart appears after the first weigh-in.</div>`;
     }
-    const W = clamp(($("#view")?.clientWidth || 640) - 66, 280, 900), H = W < 500 ? 220 : 280, m = { t: 16, r: 54, b: 28, l: 40 };
+    const W = clamp(($("#view")?.clientWidth || 640) - 66, 280, 900), H = W < 500 ? 220 : 280, m = { t: 16, r: 74, b: 28, l: 40 };
     const dates = [...new Set(all.map((d) => d.date))].sort();
     let d0 = parseYmd(dates[0]).getTime(), d1 = parseYmd(dates[dates.length - 1]).getTime();
     if (d0 === d1) { d0 -= 7 * 864e5; d1 += 7 * 864e5; }
@@ -807,7 +814,7 @@
     // direct labels at line ends, nudged apart if they collide
     lastYs.sort((a, b) => a.y - b.y);
     if (lastYs.length === 2 && lastYs[1].y - lastYs[0].y < 16) { lastYs[0].y -= 8; lastYs[1].y += 8; }
-    labels = lastYs.map((l) => `<text class="axis-label" style="fill:var(--text);font-weight:800;font-size:12px" x="${l.x + 9}" y="${l.y}" dominant-baseline="central">${esc(l.p.name)}</text>`).join("");
+    labels = lastYs.map((l) => `<text class="axis-label" style="fill:var(--text);font-weight:800;font-size:12px" x="${l.x + 9}" y="${l.y}" dominant-baseline="central">${esc(shortName(l.p.name))}</text>`).join("");
 
     const legend = state.people.map((p) => `<span><span class="sw" style="background:var(--${p.id})"></span>${esc(p.emoji)} ${esc(p.name)}</span>`).join("") +
       (state.people.some((p) => p.goalKg != null) ? `<span class="muted"><span class="sw dash" style="border-color:var(--muted)"></span>Goal</span>` : "");
@@ -969,9 +976,9 @@
         const v = w.weights[p.id];
         const pv = prev?.weights[p.id];
         const d = v != null && pv != null ? v - pv : null;
-        return `<td class="num">${fmtW(v)}</td><td class="num small ${d < 0 ? "delta-down" : d > 0 ? "delta-up" : "muted"}">${d != null ? fmtDelta(d) : ""}</td>`;
+        return `<td class="num">${fmtW(v)}</td><td class="num small ${d < 0 ? "delta-down" : d > 0 ? "delta-up" : "muted"}">${d != null ? fmtDelta(d).replace(" " + unit(), "") : ""}</td>`;
       }).join("");
-      return `<tr><td>${fmtDate(w.date, { day: "numeric", month: "short", year: "numeric" })}</td>${cells}<td><button class="x-btn" data-del-weigh="${w.id}" title="Delete">✕</button></td></tr>`;
+      return `<tr><td>${fmtDate(w.date, w.date.slice(0, 4) === todayStr().slice(0, 4) ? { day: "numeric", month: "short" } : { day: "numeric", month: "short", year: "2-digit" })}</td>${cells}<td><button class="x-btn" data-del-weigh="${w.id}" title="Delete">✕</button></td></tr>`;
     }).join("");
 
     return `
@@ -988,7 +995,7 @@
         <div class="card">
           <h2>📜 History</h2>
           ${ws.length ? `<div class="table-scroll"><table>
-            <thead><tr><th>Date</th>${state.people.map((p) => `<th class="num">${esc(p.emoji)} ${esc(p.name)}</th><th class="num">Δ</th>`).join("")}<th></th></tr></thead>
+            <thead><tr><th>Date</th>${state.people.map((p) => `<th class="num">${esc(p.emoji)} ${esc(shortName(p.name))}</th><th class="num">Δ ${unit()}</th>`).join("")}<th></th></tr></thead>
             <tbody>${rows}</tbody></table></div>` : `<div class="empty"><span class="e">🗓️</span>No weigh-ins yet.</div>`}
         </div>
         <div class="card"><h2>📈 Chart</h2>${chartSVG()}</div>
@@ -1640,6 +1647,7 @@
   function goto(tab) {
     ui.tab = tab;
     if (tab === "weigh" || tab === "workout" || tab === "eat") ui.date = todayStr();
+    if (tab === "eat") ui.meal = null;
     location.hash = tab;
     render({ animate: true });
   }
@@ -1972,6 +1980,21 @@
     const hits = FoodDB.search(last, 6);
     $("#suggest").innerHTML = hits.map((h) => `<button type="button" class="chip" data-sugg="${esc(h.name)}">${esc(h.name)} <span class="muted">${h.kcal} kcal · ${esc(h.serving)}</span></button>`).join("");
   });
+
+  let lastDay = todayStr();
+  const onResume = () => {
+    if (document.hidden || todayStr() === lastDay) return;
+    const prev = lastDay;
+    lastDay = todayStr();
+    if (ui.date === prev) ui.date = lastDay;
+    ui.meal = null;
+    levelCache = {};
+    if (!isTyping()) render();
+    checkLevelUps();
+  };
+  document.addEventListener("visibilitychange", onResume);
+  window.addEventListener("focus", onResume);
+  setInterval(onResume, 60000);
 
   matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", applyTheme);
   window.addEventListener("hashchange", () => {
