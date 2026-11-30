@@ -46,6 +46,7 @@
   const daysBetween = (a, b) => Math.round((parseYmd(b) - parseYmd(a)) / 86400000);
   const fmtDate = (s, opts = { day: "numeric", month: "short" }) => parseYmd(s).toLocaleDateString(undefined, opts);
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const fmtN = (n) => Math.round(n).toLocaleString();
 
   // ---------------------------------------------------------------- state
   function defaultRoutine() {
@@ -63,12 +64,13 @@
     return {
       settings: { unit: "kg", theme: "auto", waterGoal: 8 },
       people: [
-        { id: "p1", name: "Me", emoji: "🦁", heightCm: null, goalKg: null },
-        { id: "p2", name: "Wife", emoji: "🌸", heightCm: null, goalKg: null },
+        { id: "p1", name: "Me", emoji: "🦁", heightCm: null, goalKg: null, sex: "m", age: null, activity: "light", paceKg: 0.5, special: "none" },
+        { id: "p2", name: "Wife", emoji: "🌸", heightCm: null, goalKg: null, sex: "f", age: null, activity: "light", paceKg: 0.5, special: "none" },
       ],
       weighIns: [], // {id, date, weights: {p1: kg, p2: kg}}
       routines: { p1: defaultRoutine(), p2: defaultRoutine() },
       log: {}, // { "YYYY-MM-DD": { p1: {done: [ids], water: n, mood: i}, p2: {...} } }
+      food: {}, // { "YYYY-MM-DD": { p1: [ {id, meal, name, serving, qty, kcal, p, c, f, fib, sug, est} ] } }
       seenBadges: [],
     };
   }
@@ -88,10 +90,11 @@
     const d = defaultState();
     return {
       settings: { ...d.settings, ...(s.settings || {}) },
-      people: Array.isArray(s.people) && s.people.length === 2 ? s.people : d.people,
+      people: Array.isArray(s.people) && s.people.length === 2 ? s.people.map((p, i) => ({ ...d.people[i], ...p })) : d.people,
       weighIns: Array.isArray(s.weighIns) ? s.weighIns : [],
       routines: s.routines && s.routines.p1 && s.routines.p2 ? s.routines : d.routines,
       log: s.log || {},
+      food: s.food || {},
       seenBadges: s.seenBadges || [],
     };
   }
@@ -102,7 +105,8 @@
     catch (e) { toast("⚠️ Couldn't save — storage may be full or blocked"); }
   };
 
-  const ui = { tab: "home", person: "p1", date: todayStr() };
+  const ui = { tab: "home", person: "p1", date: todayStr(), meal: null, draft: "", recent: [] };
+  const TABS = ["home", "weigh", "eat", "guide", "workout", "badges", "settings"];
 
   // ---------------------------------------------------------------- units
   const unit = () => state.settings.unit;
@@ -206,6 +210,151 @@
     return { due, days: daysBetween(todayStr(), due), last: last.date };
   }
 
+  // ---------------------------------------------------------------- nutrition
+  const ACTIVITY = {
+    sedentary: [1.2, "Sedentary — desk job, little exercise"],
+    light: [1.375, "Light — walks / exercise 1–3×/week"],
+    moderate: [1.55, "Moderate — exercise 3–5×/week"],
+    very: [1.725, "Very active — hard exercise 6–7×/week or physical job"],
+  };
+  const PACES = [[0.25, "Gentle · 0.25 kg/week"], [0.5, "Steady · 0.5 kg/week (recommended)"], [0.75, "Brisk · 0.75 kg/week"], [1, "Fast · 1 kg/week (max)"]];
+  const MEALS = [["breakfast", "🌅", "Breakfast"], ["lunch", "☀️", "Lunch"], ["dinner", "🌙", "Dinner"], ["snack", "🍪", "Snacks"]];
+  const KCAL_PER_KG = 7700;
+
+  function weightOn(pid, date) {
+    const s = series(pid);
+    let w = null;
+    for (const pt of s) if (pt.date <= date) w = pt.kg;
+    return w ?? s[0]?.kg ?? null;
+  }
+
+  // Mifflin–St Jeor BMR × activity, minus a deficit for the chosen pace, with safety floors.
+  function calcPlan(pid, date = todayStr()) {
+    const p = person(pid);
+    const w = weightOn(pid, date);
+    const missing = [];
+    if (w == null) missing.push("a weigh-in");
+    if (!p.heightCm) missing.push("height");
+    if (!p.age) missing.push("age");
+    if (!p.sex) missing.push("sex");
+    if (missing.length) return { ok: false, missing, w };
+    const male = p.sex === "m";
+    const bmr = 10 * w + 6.25 * p.heightCm - 5 * p.age + (male ? 5 : -161);
+    const special = male ? "none" : p.special || "none";
+    let tdee = bmr * (ACTIVITY[p.activity] || ACTIVITY.light)[0];
+    if (special === "breastfeeding") tdee += 400;
+    const reached = p.goalKg != null && w <= p.goalKg;
+    let pace = special === "pregnant" || reached ? 0 : p.paceKg ?? 0.5;
+    if (special === "breastfeeding") pace = Math.min(pace, 0.5);
+    const floor = special === "pregnant" ? Math.round(tdee) : special === "breastfeeding" ? 1800 : male ? 1500 : 1200;
+    const raw = tdee - (pace * KCAL_PER_KG) / 7;
+    const target = Math.round(Math.max(floor, raw) / 10) * 10;
+    const deficit = Math.max(0, Math.round(tdee - target));
+    const refW = p.goalKg != null ? Math.min(p.goalKg, w) : w;
+    const protein = Math.round(Math.max(1.6 * refW, 1.2 * w));
+    const weeks = p.goalKg != null && !reached && deficit > 0 ? (w - p.goalKg) / ((deficit * 7) / KCAL_PER_KG) : null;
+    return {
+      ok: true, w, male, special, reached, pace,
+      bmr: Math.round(bmr), tdee: Math.round(tdee), target, deficit, floor, capped: raw < floor && pace > 0,
+      protein, fiber: male ? 30 : 25, fatMin: Math.round(0.5 * w), sugarMax: 50,
+      weeks, eta: weeks ? addDays(todayStr(), Math.round(weeks * 7)) : null,
+    };
+  }
+
+  const foodList = (date, pid) => state.food[date]?.[pid] || [];
+  function setFoodList(date, pid, list) {
+    state.food[date] = state.food[date] || {};
+    state.food[date][pid] = list;
+  }
+  function sumFood(list) {
+    const t = { kcal: 0, p: 0, c: 0, f: 0, fib: 0, sug: 0 };
+    for (const i of list) for (const k in t) t[k] += (i[k] || 0) * i.qty;
+    return t;
+  }
+  const dayTotals = (date, pid) => sumFood(foodList(date, pid));
+  // A day counts as "logged" for averages once at least two different meals are in.
+  const isLoggedDay = (date, pid) => new Set(foodList(date, pid).map((i) => i.meal)).size >= 2;
+  function defaultMeal() {
+    const h = new Date().getHours();
+    return h < 11 ? "breakfast" : h < 15 ? "lunch" : h < 18 ? "snack" : "dinner";
+  }
+  const foodDays = (pid) => Object.keys(state.food).filter((d) => isLoggedDay(d, pid));
+  function nutritionDays(pid, kind) {
+    return foodDays(pid).filter((d) => {
+      const pl = calcPlan(pid, d);
+      if (!pl.ok) return false;
+      const t = dayTotals(d, pid);
+      return kind === "protein" ? t.p >= pl.protein * 0.95 : Math.abs(t.kcal - pl.target) <= pl.target * 0.1;
+    }).length;
+  }
+
+  function topSugar(pid, days) {
+    const m = {};
+    for (const d of days) for (const i of foodList(d, pid)) if (i.sug) m[i.name] = (m[i.name] || 0) + i.sug * i.qty;
+    return Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([n]) => n).join(", ") || "drinks & sweets";
+  }
+
+  function healthChecks(pid) {
+    const plan = calcPlan(pid);
+    const out = [];
+    const add = (lvl, title, body) => out.push({ lvl, title, body });
+    if (!plan.ok) {
+      add("info", "Complete your plan", `Add ${plan.missing.join(", ")} in “My plan” below so we can work out your calories.`);
+      return out;
+    }
+    if (plan.special === "pregnant") add("bad", "Pregnancy: no weight-loss deficit", "Don't diet to lose weight while pregnant. Your target is set to maintenance — focus on nourishing food and follow your doctor's advice on healthy weight gain.");
+    if (plan.special === "breastfeeding") add("info", "Breastfeeding mode", "We add ~400 kcal for milk production, never go below 1,800 kcal/day and cap the pace at 0.5 kg/week to protect supply.");
+    if (plan.capped) add("warn", "Target capped for safety", `Your chosen pace would mean eating under ${fmtN(plan.floor)} kcal/day, so it's capped. A slower pace or more daily movement is safer.`);
+
+    const days = [];
+    for (let i = 1; i <= 7; i++) { const d = addDays(todayStr(), -i); if (isLoggedDay(d, pid)) days.push(d); }
+    if (days.length < 3) {
+      add("info", "Log more for weekly checks", `${days.length} of the last 7 days have 2+ meals logged. Log at least 3 full days to unlock the weekly nutrition check (calories, protein, fibre, sugar).`);
+    } else {
+      const avg = (k) => days.reduce((n, d) => n + dayTotals(d, pid)[k], 0) / days.length;
+      const kcal = avg("kcal"), prot = avg("p"), fib = avg("fib"), sug = avg("sug"), fat = avg("f");
+      const def = plan.tdee - kcal;
+      if (kcal < plan.floor) add("bad", `Eating too little — avg ${fmtN(kcal)} kcal`, `Staying under ${fmtN(plan.floor)} kcal/day causes muscle loss, tiredness, hair loss, gallstone risk, missed periods and big rebound hunger — and often stalls fat loss. Add a balanced meal or protein snack.`);
+      else if (def > 1000 || def / plan.tdee > 0.35) add("warn", `Very big deficit — ${fmtN(def)} kcal/day`, "Deficits this big are hard to sustain and eat into muscle. 300–700 kcal/day is the sweet spot.");
+      else if (def >= 200) add("good", `Nice deficit — about ${fmtN(def)} kcal/day`, `That's roughly ${fmtW((def * 7) / KCAL_PER_KG, 2)} of fat per week. Keep going!`);
+      else if (def > -200) add("info", "Eating around maintenance", `Your average (${fmtN(kcal)} kcal) is close to what you burn (${fmtN(plan.tdee)} kcal). Good for a diet break — trim 300–500 kcal to keep losing.`);
+      else add("warn", `Surplus of ~${fmtN(-def)} kcal/day`, "On average you're eating more than you burn. Sweet drinks, fried food and late snacks add up fast.");
+
+      if (prot < plan.protein * 0.8) add("warn", `Low protein — avg ${Math.round(prot)} g of ${plan.protein} g`, "Protein protects muscle while dieting and keeps you full. Add a palm-size portion each meal: eggs, ayam/ikan bakar, tempe, tauhu, tuna, Greek yogurt, low-fat milk, dhal, or a whey shake.");
+      else add("good", `Protein on point — avg ${Math.round(prot)} g`, "Great for keeping muscle and staying full.");
+      if (fib < plan.fiber * 0.7) add("warn", `Low fibre — avg ${Math.round(fib)} g of ${plan.fiber} g`, "Fill half your plate with sayur, add fruit (jambu batu, betik, oren), oats, brown rice, tempe or beans.");
+      if (sug > plan.sugarMax) add("warn", `High sugar — avg ${Math.round(sug)} g/day`, `WHO says under 50 g (ideally 25 g). Biggest sources: ${esc(topSugar(pid, days))}. Try “kurang manis” or “kosong”.`);
+      if (fat < plan.fatMin) add("warn", `Very low fat — avg ${Math.round(fat)} g`, `Your body needs some fat (≥ ${plan.fatMin} g/day) for hormones and vitamins A, D, E, K. Add nuts, avocado, eggs or fish.`);
+    }
+
+    const s = series(pid);
+    if (s.length >= 2) {
+      const a = s[s.length - 2], b = s[s.length - 1];
+      const span = Math.max(1, daysBetween(a.date, b.date));
+      const rate = (a.kg - b.kg) / (span / 7);
+      const pctW = (rate / a.kg) * 100;
+      if (pctW > 1) add("warn", `Losing fast — ${fmtW(rate, 2)}/week`, "More than ~1% of body weight per week risks muscle loss and gallstones. Eat a little more, especially protein.");
+      else if (pctW >= 0.2) add("good", `Healthy pace — ${fmtW(rate, 2)}/week`, "Right in the sustainable 0.25–1%-per-week zone. 👏");
+      else if (rate < -0.2) add("info", "Scale went up a little", "Totally normal. Water, salt, carbs, hormones and timing move the scale 1–2 kg. Judge the trend over 4+ weeks.");
+      let pdef = 0, n = 0;
+      for (let d = a.date; d < b.date; d = addDays(d, 1)) {
+        if (!isLoggedDay(d, pid)) continue;
+        const pl = calcPlan(pid, d);
+        if (pl.ok) { pdef += pl.tdee - dayTotals(d, pid).kcal; n++; }
+      }
+      if (n >= 5) {
+        const pred = ((pdef / n) * span) / KCAL_PER_KG, real = a.kg - b.kg;
+        add("info", "Food log vs. the scale", `From ${n} logged days, your deficit predicts about ${fmtW(pred)} lost between the last two weigh-ins; the scale says ${fmtW(real)}. ${real < pred - 0.6 ? "If this keeps happening, portions may be bigger than logged — cooking oil, santan, sauces and drinks are easy to miss." : "Nicely in line! 🎯"}`);
+      }
+    }
+    if (s.length >= 3 && !plan.reached) {
+      const last = s.slice(-3), ks = last.map((x) => x.kg);
+      if (Math.max(...ks) - Math.min(...ks) < 0.4 && daysBetween(last[0].date, last[2].date) >= 21)
+        add("info", "Plateau?", "No real change for ~4 weeks. Re-check portions, cut liquid calories, add 2,000 steps a day, sleep 7–9 h, or take a 1–2 week maintenance break, then resume.");
+    }
+    return out;
+  }
+
   // ---------------------------------------------------------------- badges
   function badgeDefs(pid) {
     const s = personStats(pid);
@@ -228,6 +377,9 @@
       { key: "ex50", emoji: "💪", name: "Fifty Moves", desc: "Tick off 50 exercises", got: totalExercises(pid) >= 50 },
       { key: "days20", emoji: "🏅", name: "Full Days ×20", desc: "Complete 20 full workout days", got: completedDays(pid) >= 20 },
       { key: "water", emoji: "💧", name: "Hydration Hero", desc: "Hit your water goal 7 days", got: hydratedDays(pid) >= 7 },
+      { key: "log7", emoji: "📝", name: "Food Diary", desc: "Log 2+ meals on 7 days", got: foodDays(pid).length >= 7 },
+      { key: "prot5", emoji: "🍗", name: "Protein Pro", desc: "Hit your protein target 5 days", got: nutritionDays(pid, "protein") >= 5 },
+      { key: "zone7", emoji: "🥗", name: "In the Zone", desc: "Within ±10% of calorie target 7 days", got: nutritionDays(pid, "zone") >= 7 },
     ];
   }
 
@@ -491,6 +643,15 @@
           <div class="row small" style="margin-bottom:4px"><b>Today's workout</b><span class="spacer"></span><span class="muted">${today.total ? `${today.done}/${today.total}` : "Rest day 😴"}</span></div>
           <div class="progress"><div style="width:0" data-width="${today.total ? (today.ratio * 100).toFixed(0) : 100}%"></div></div>
         </div>
+        ${(() => {
+          const pl = calcPlan(p.id), t = dayTotals(todayStr(), p.id);
+          if (!pl.ok) return `<div class="small" style="margin-top:10px"><a href="#" data-goto="eat">🍽️ Set up your calorie plan →</a></div>`;
+          const over = t.kcal > pl.target * 1.1;
+          return `<div style="margin-top:10px">
+            <div class="row small" style="margin-bottom:4px"><b>Calories today</b><span class="spacer"></span><span class="muted">${fmtN(t.kcal)} / ${fmtN(pl.target)} kcal</span></div>
+            <div class="progress"><div style="width:0;${over ? "background:var(--bad)" : ""}" data-width="${clamp(t.kcal / pl.target, 0, 1) * 100}%"></div></div>
+          </div>`;
+        })()}
       </div>`;
     }).join("");
 
@@ -672,6 +833,292 @@
       </div>`;
   }
 
+  function kcalRing(eaten, target, pid) {
+    const r = 54, c = 2 * Math.PI * r;
+    const pct = target ? eaten / target : 0;
+    const over = pct > 1.05;
+    const off = c * (1 - Math.min(1, pct));
+    return `<svg class="ring kcal-ring" viewBox="0 0 132 132" style="${pcStyle(pid)}" role="img" aria-label="${fmtN(eaten)} of ${fmtN(target)} kcal">
+      <circle class="track" cx="66" cy="66" r="${r}"></circle>
+      <circle class="bar" cx="66" cy="66" r="${r}" stroke-dasharray="${c}" stroke-dashoffset="${c}" data-target="${off}" transform="rotate(-90 66 66)" ${over ? 'style="stroke:var(--bad)"' : ""}></circle>
+      <text x="66" y="58" text-anchor="middle" dominant-baseline="central" font-size="26">${fmtN(eaten)}</text>
+      <text x="66" y="84" text-anchor="middle" dominant-baseline="central" font-size="11" style="fill:var(--muted)">${target ? `of ${fmtN(target)} kcal` : "kcal eaten"}</text>
+    </svg>`;
+  }
+
+  function macroRow(label, val, goal, kind, pid) {
+    // kind: "min" = reach at least goal, "max" = stay under goal
+    const pct = goal ? clamp(val / goal, 0, 1) : 0;
+    const bad = kind === "max" && val > goal;
+    const ok = kind === "min" && val >= goal * 0.95;
+    return `<div class="macro">
+      <div class="row small"><b>${label}</b><span class="spacer"></span><span class="${bad ? "txt-bad" : ok ? "txt-good" : "muted"}">${Math.round(val)} g ${kind === "max" ? "≤" : "/"} ${goal} g ${bad ? "⚠️" : ok ? "✓" : ""}</span></div>
+      <div class="progress thin"><div style="width:0;${bad ? "background:var(--bad)" : `background:var(--${pid})`}" data-width="${pct * 100}%"></div></div>
+    </div>`;
+  }
+
+  function weekChart(pid, plan) {
+    const days = Array.from({ length: 7 }, (_, i) => addDays(todayStr(), i - 6));
+    const vals = days.map((d) => ({ d, kcal: dayTotals(d, pid).kcal, n: foodList(d, pid).length }));
+    if (!vals.some((v) => v.n)) return `<div class="empty"><span class="e">📊</span>Your week appears here once you log food.</div>`;
+    const W = clamp(($("#view")?.clientWidth || 640) - 66, 280, 900), H = 190, m = { t: 18, r: 8, b: 26, l: 8 };
+    const target = plan.ok ? plan.target : null;
+    const max = Math.max(...vals.map((v) => v.kcal), target || 0) * 1.12 || 1;
+    const bw = (W - m.l - m.r) / 7;
+    const y = (v) => m.t + (1 - v / max) * (H - m.t - m.b);
+    let bars = "";
+    vals.forEach((v, i) => {
+      const x = m.l + i * bw + bw * 0.2, w = bw * 0.6;
+      const lbl = fmtDate(v.d, { weekday: "short" });
+      if (v.n) {
+        const h = Math.max(4, y(0) - y(v.kcal));
+        const over = target && v.kcal > target * 1.1;
+        bars += `<rect x="${x}" y="${y(0) - h}" width="${w}" height="${h}" rx="4" fill="${over ? "var(--bad)" : `var(--${pid})`}" opacity="${v.d === todayStr() ? 0.55 : 1}"><title>${lbl}: ${fmtN(v.kcal)} kcal${target ? ` (target ${fmtN(target)})` : ""}</title></rect>`;
+      } else {
+        bars += `<text x="${x + w / 2}" y="${y(0) - 6}" text-anchor="middle" class="axis-label">–</text>`;
+      }
+      bars += `<text x="${x + w / 2}" y="${H - 8}" text-anchor="middle" class="axis-label" ${v.d === todayStr() ? 'style="font-weight:900;fill:var(--text)"' : ""}>${v.d === todayStr() ? "Today" : lbl}</text>`;
+    });
+    const tl = target ? `<line class="goal" stroke="var(--text)" x1="${m.l}" x2="${W - m.r}" y1="${y(target)}" y2="${y(target)}"/><text x="${W - m.r}" y="${y(target) - 6}" text-anchor="end" class="axis-label" style="fill:var(--text);font-weight:800">Target ${fmtN(target)}</text>` : "";
+    const logged = vals.filter((v) => v.d !== todayStr() && isLoggedDay(v.d, pid));
+    const avg = logged.length ? logged.reduce((n, v) => n + v.kcal, 0) / logged.length : null;
+    const weekDef = plan.ok ? logged.reduce((n, v) => n + (calcPlan(pid, v.d).tdee - v.kcal), 0) : null;
+    return `<div class="chart-wrap"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Calories eaten each day this week">
+        <line class="grid-line" x1="${m.l}" x2="${W - m.r}" y1="${y(0)}" y2="${y(0)}"/>${bars}${tl}</svg></div>
+      <div class="stats" style="grid-template-columns:repeat(3,1fr);margin-top:10px">
+        <div class="stat"><div class="v">${avg != null ? fmtN(avg) : "—"}</div><div class="l">Avg kcal/day</div></div>
+        <div class="stat"><div class="v ${weekDef > 0 ? "delta-down" : ""}">${weekDef != null && logged.length ? fmtN(weekDef) : "—"}</div><div class="l">Week deficit</div></div>
+        <div class="stat"><div class="v">${weekDef != null && logged.length ? fmtW(Math.max(0, weekDef) / KCAL_PER_KG, 2) : "—"}</div><div class="l">≈ Fat burned</div></div>
+      </div>
+      <p class="small muted" style="margin:6px 0 0">Averages use past days with 2+ meals logged. Today is shown faded until it's over.</p>`;
+  }
+
+  function planCard(pid, plan) {
+    const p = person(pid);
+    const opt = (v, cur, label) => `<option value="${v}" ${String(v) === String(cur) ? "selected" : ""}>${label}</option>`;
+    const results = plan.ok ? `
+      <div class="plan-results">
+        <div><div class="v">${fmtN(plan.bmr)}</div><div class="l">BMR (at rest)</div></div>
+        <div><div class="v">${fmtN(plan.tdee)}</div><div class="l">Burn / day</div></div>
+        <div><div class="v" style="color:var(--accent)">${fmtN(plan.target)}</div><div class="l">Eat / day</div></div>
+        <div><div class="v">${fmtN(plan.deficit)}</div><div class="l">Deficit / day</div></div>
+        <div><div class="v">${plan.protein} g</div><div class="l">Protein</div></div>
+        <div><div class="v">${plan.fiber} g</div><div class="l">Fibre</div></div>
+      </div>
+      <p class="small" style="margin:10px 0 0">${plan.reached ? "👑 Goal reached — your target is now <b>maintenance</b>. Enjoy it!" :
+        plan.eta ? `At this pace you'd reach <b>${fmtW(p.goalKg)}</b> around <b>${fmtDate(plan.eta, { day: "numeric", month: "long", year: "numeric" })}</b> (~${Math.round(plan.weeks)} weeks). 🗓️` :
+        p.goalKg == null ? "Set a goal weight to see your finish-line date." : ""}
+        <span class="muted">Based on your latest weigh-in (${fmtW(plan.w)}) — updates automatically every time you weigh in.</span></p>` :
+      `<p class="small txt-bad" style="margin:8px 0 0">Add ${plan.missing.join(", ")} to calculate your calories.</p>`;
+    return `<div class="card" style="${pcStyle(pid)}">
+      <h2>🎯 ${esc(p.name)}'s plan & goals</h2>
+      <form class="grid person-form" data-pid="${pid}">
+        <div class="grid grid-3">
+          <label class="field">Sex<select name="sex">${opt("", p.sex || "", "—")}${opt("f", p.sex, "Female")}${opt("m", p.sex, "Male")}</select></label>
+          <label class="field">Age<input type="number" name="age" min="15" max="100" inputmode="numeric" value="${p.age ?? ""}" placeholder="30"/></label>
+          <label class="field">Height (cm)<input type="number" name="heightCm" min="100" max="250" inputmode="decimal" value="${p.heightCm ?? ""}" placeholder="165"/></label>
+        </div>
+        <label class="field">Activity level<select name="activity">${Object.entries(ACTIVITY).map(([k, v]) => opt(k, p.activity || "light", v[1])).join("")}</select></label>
+        <div class="grid grid-2">
+          <label class="field">Goal weight (${unit()})<input type="number" name="goalKg" step="0.1" inputmode="decimal" value="${p.goalKg != null ? toDisp(p.goalKg).toFixed(1) : ""}" placeholder="${unit() === "kg" ? "60" : "130"}"/></label>
+          <label class="field">Pace<select name="paceKg">${PACES.map(([v, l]) => opt(v, p.paceKg ?? 0.5, l)).join("")}</select></label>
+        </div>
+        ${p.sex === "f" ? `<label class="field">Special situation<select name="special">${opt("none", p.special || "none", "None")}${opt("breastfeeding", p.special, "Breastfeeding")}${opt("pregnant", p.special, "Pregnant")}</select></label>` : ""}
+        <button class="btn" type="submit">Save plan</button>
+      </form>
+      ${results}
+    </div>`;
+  }
+
+  function viewEat() {
+    const pid = ui.person, p = person(pid), date = ui.date, isToday = date === todayStr();
+    const other = state.people.find((x) => x.id !== pid);
+    const plan = calcPlan(pid, date);
+    const list = foodList(date, pid);
+    const tot = sumFood(list);
+    if (!ui.meal) ui.meal = defaultMeal();
+
+    const seg = state.people.map((pp) => `<button style="${pcStyle(pp.id)}" class="${pp.id === pid ? "active" : ""}" data-person="${pp.id}">${esc(pp.emoji)} ${esc(pp.name)}</button>`).join("");
+
+    // live status line for the day
+    let status = "";
+    if (plan.ok) {
+      const left = plan.target - tot.kcal;
+      if (!list.length) status = `<span class="muted">Nothing logged yet — you have <b>${fmtN(plan.target)} kcal</b> to enjoy today.</span>`;
+      else if (left >= 0) status = `<b class="txt-good">${fmtN(left)} kcal left</b> <span class="muted">· deficit so far ≈ ${fmtN(plan.tdee - tot.kcal)} kcal</span>`;
+      else if (-left <= plan.target * 0.1) status = `<b>${fmtN(-left)} kcal over</b> <span class="muted">— close enough, still a deficit of ${fmtN(plan.tdee - tot.kcal)} kcal 👍</span>`;
+      else status = `<b class="txt-bad">${fmtN(-left)} kcal over target</b> <span class="muted">— one day won't undo your progress. Back on track next meal 💪</span>`;
+      if (isToday && new Date().getHours() >= 20 && isLoggedDay(date, pid) && tot.kcal < plan.floor * 0.85)
+        status += `<div class="alert bad" style="margin-top:8px"><b>🚨 Very low intake today (${fmtN(tot.kcal)} kcal).</b> Have a protein-rich snack — eating too little backfires.</div>`;
+    } else status = `<span class="muted">Fill in <b>My plan</b> below to get a calorie target.</span>`;
+
+    const mealChips = MEALS.map(([k, e, l]) => `<button type="button" class="chip ${ui.meal === k ? "active" : ""}" data-meal="${k}">${e} ${l}</button>`).join("");
+
+    // recent foods for one-tap logging (both partners, last 21 days)
+    const seen = new Set(); ui.recent = [];
+    for (let i = 0; i < 21 && ui.recent.length < 10; i++) {
+      const d = addDays(todayStr(), -i);
+      for (const pp of [pid, other.id]) for (const it of [...foodList(d, pp)].reverse()) {
+        if (seen.has(it.name) || ui.recent.length >= 10) continue;
+        seen.add(it.name); ui.recent.push(it);
+      }
+    }
+    const recent = ui.recent.length ? `<div class="small muted" style="margin:12px 0 6px;font-weight:800">Quick add</div><div class="chips">${ui.recent.map((it, i) => `<button class="chip" data-quick="${i}">+ ${esc(it.name)} <span class="muted">${fmtN(it.kcal)}</span></button>`).join("")}</div>` : "";
+
+    const meals = MEALS.map(([k, e, l]) => {
+      const items = list.filter((i) => i.meal === k);
+      if (!items.length) return "";
+      const st = sumFood(items);
+      return `<div class="meal-head"><span>${e} ${l}</span><span class="spacer"></span><span class="muted">${fmtN(st.kcal)} kcal · ${Math.round(st.p)} g protein</span></div>
+        ${items.map((i) => `<div class="food-item">
+          <div class="fi-main">
+            <div class="fi-name">${esc(i.name)} ${i.est ? `<span class="est" title="Not in our database — rough estimate. Tap ✏️ to adjust.">≈ estimate</span>` : ""}</div>
+            <div class="small muted">${esc(i.serving)} · P ${Math.round(i.p * i.qty)} g · C ${Math.round(i.c * i.qty)} g · F ${Math.round(i.f * i.qty)} g</div>
+          </div>
+          <div class="qty"><button data-fqty="${i.id}:-1" aria-label="Less">−</button><span>${+i.qty.toFixed(2)}×</span><button data-fqty="${i.id}:1" aria-label="More">+</button></div>
+          <div class="fi-kcal">${fmtN(i.kcal * i.qty)}<span class="small muted"> kcal</span></div>
+          <div class="fi-actions">
+            <button class="x-btn" data-fedit="${i.id}" title="Edit calories/protein">✏️</button>
+            <button class="x-btn" data-fcopy="${i.id}" title="Add to ${esc(other.name)} too">${esc(other.emoji)}+</button>
+            <button class="x-btn" data-fdel="${i.id}" title="Remove">✕</button>
+          </div>
+        </div>`).join("")}`;
+    }).join("");
+
+    const checks = healthChecks(pid);
+    const icon = { good: "✅", warn: "⚠️", bad: "🚨", info: "💡" };
+
+    return `
+      <div class="grid" style="${pcStyle(pid)}">
+        <div class="seg">${seg}</div>
+        <div class="card">
+          <div class="date-nav">
+            <button class="icon-btn" data-shift-day="-1" aria-label="Previous day">‹</button>
+            <div class="date-label">${isToday ? "Today" : fmtDate(date, { weekday: "long" })}<div class="small muted">${fmtDate(date, { day: "numeric", month: "long", year: "numeric" })}</div></div>
+            <button class="icon-btn" data-shift-day="1" ${isToday ? "disabled style='opacity:.3'" : ""} aria-label="Next day">›</button>
+          </div>
+          <div class="eat-summary">
+            ${kcalRing(tot.kcal, plan.ok ? plan.target : 0, pid)}
+            <div class="macros">
+              ${plan.ok ? macroRow("💪 Protein", tot.p, plan.protein, "min", pid) + macroRow("🥦 Fibre", tot.fib, plan.fiber, "min", pid) + macroRow("🍬 Sugar", tot.sug, plan.sugarMax, "max", pid) : ""}
+              <div class="small muted" style="margin-top:4px">Carbs ${Math.round(tot.c)} g · Fat ${Math.round(tot.f)} g</div>
+            </div>
+          </div>
+          <div class="small" style="margin-top:10px">${status}</div>
+        </div>
+
+        <div class="card">
+          <h2>🍽️ What did you eat?</h2>
+          <div class="chips" style="margin-bottom:10px">${mealChips}</div>
+          <form id="food-form" autocomplete="off">
+            <div class="food-input-wrap">
+              <textarea name="text" id="food-text" rows="2" placeholder="e.g. 2 roti canai, teh tarik kurang manis">${esc(ui.draft || "")}</textarea>
+              <div id="suggest" class="chips suggest"></div>
+            </div>
+            <button class="btn block" type="submit" style="margin-top:10px">Add to ${MEALS.find((m) => m[0] === ui.meal)[2].toLowerCase()} ✨</button>
+          </form>
+          <p class="small muted" style="margin:8px 0 0">Write it however you like: <i>“nasi lemak ayam + milo ais”</i>, <i>“150g chicken breast and brown rice”</i>, <i>“satay 10 cucuk”</i>, <i>“kuih x2”</i>. Words like <i>besar / kecil / kurang manis / kosong</i> adjust the numbers. Unknown foods get a smart estimate you can tweak.</p>
+          ${recent}
+        </div>
+
+        <div class="card">
+          <h2>📋 ${isToday ? "Today's" : "Day's"} food <span class="spacer"></span><span class="pill">${fmtN(tot.kcal)} kcal</span></h2>
+          ${meals || `<div class="empty"><span class="e">🥢</span>Nothing logged ${isToday ? "yet today" : "for this day"}.</div>`}
+        </div>
+
+        <div class="card">
+          <h2>🩺 Diet health check</h2>
+          <div class="alerts">${checks.map((c) => `<div class="alert ${c.lvl}"><b>${icon[c.lvl]} ${c.title}</b><div>${c.body}</div></div>`).join("")}</div>
+        </div>
+
+        <div class="card">
+          <h2>📊 This week</h2>
+          ${weekChart(pid, calcPlan(pid))}
+        </div>
+
+        ${planCard(pid, calcPlan(pid))}
+
+        <button class="card guide-link" data-goto="guide">
+          <span style="font-size:34px">📚</span>
+          <span style="flex:1;text-align:left"><b>Diet guide for the two of you</b><br><span class="small muted">Calories, protein, Malaysian food swaps, plateaus, weigh-in tips…</span></span>
+          <span style="font-size:22px">›</span>
+        </button>
+      </div>`;
+  }
+
+  const GUIDE = [
+    ["🔥", "How fat loss actually works", `
+      <p>You lose fat when you eat fewer calories than you burn — a <b>calorie deficit</b>. About <b>7,700 kcal ≈ 1 kg of body fat</b>, so a 500 kcal/day deficit ≈ 0.5 kg per week.</p>
+      <p>Your daily burn (TDEE) = <b>BMR</b> (what your body uses at rest, ~60–70%) + digestion (~10%) + all movement (exercise <i>and</i> everyday walking, chores, fidgeting).</p>
+      <p>This app uses the <b>Mifflin-St Jeor</b> equation, the most accurate simple formula. It's still an estimate (±10%). Your real weigh-ins are the truth: if the scale isn't moving after 3–4 weeks, eat ~150–200 kcal less or move more.</p>`],
+    ["🐢", "Safe pace: slow wins", `
+      <ul><li>Aim for <b>0.25–1% of body weight per week</b> (about 0.25–0.75 kg for most people).</li>
+      <li>Never go under <b>1,200 kcal (women) / 1,500 kcal (men)</b> without a doctor's supervision.</li>
+      <li>Crash diets lose muscle and water, slow your metabolism, raise gallstone risk and almost always rebound.</li>
+      <li>The closer you are to your goal, the slower it gets — that's normal, not failure.</li></ul>`],
+    ["💪", "Protein: your #1 dieting tool", `
+      <p>Aim for <b>1.6 g per kg</b> of goal body weight per day. Protein keeps you full, protects muscle (so the weight you lose is fat) and burns more calories to digest.</p>
+      <p><b>Easy local sources (≈ protein):</b> 2 telur (13 g) · ayam bakar 1 piece (25 g) · ikan bakar (35 g) · tempe 80 g (12 g) · tauhu 100 g (15 g) · tuna can (26 g) · Greek yogurt (17 g) · susu rendah lemak 1 glass (9 g) · dhal 1 cup (18 g) · whey scoop (24 g).</p>
+      <p>Tip: put a <b>palm-size</b> portion of protein on every plate, and eat it first.</p>`],
+    ["🍽️", "Suku-suku separuh (the Malaysian Healthy Plate)", `
+      <p>The Ministry of Health's simple rule — no counting needed:</p>
+      <ul><li><b>½ plate</b> sayur + buah (vegetables & fruit)</li><li><b>¼ plate</b> protein (ayam, ikan, telur, tempe, tauhu)</li><li><b>¼ plate</b> carbs (nasi, mee, roti — choose wholegrain when you can)</li></ul>
+      <p>Plus <b>plain water</b> to drink. 8 glasses a day is a good target.</p>`],
+    ["🔄", "Smart Malaysian swaps", `
+      <table class="swap"><tbody>
+      <tr><td>Teh tarik (150 kcal)</td><td>→ Teh tarik kurang manis (~110) / Teh O kosong (3)</td></tr>
+      <tr><td>Milo ais (200)</td><td>→ Milo kosong or low-fat milk (~110)</td></tr>
+      <tr><td>Roti canai ×2 (600)</td><td>→ Thosai/chapati + dhal (~300)</td></tr>
+      <tr><td>Nasi lemak ayam goreng (750)</td><td>→ Nasi lemak biasa + telur rebus (~520)</td></tr>
+      <tr><td>Mee/kuey teow goreng (650–740)</td><td>→ Mee/kuey teow soup (~350)</td></tr>
+      <tr><td>Ayam goreng (280)</td><td>→ Ayam bakar/panggang (220), skin off (~170)</td></tr>
+      <tr><td>Nasi campur with kuah banjir</td><td>→ Kuah on the side, 1 scoop rice, 2 sayur</td></tr>
+      <tr><td>Sirap bandung / bubble tea (180–330)</td><td>→ Air kosong, sparkling water, teh O ais limau kosong</td></tr>
+      <tr><td>Kuih ×3 at tea time (~400)</td><td>→ 1 kuih + fruit (~200)</td></tr>
+      </tbody></table>
+      <p>Drinks are the sneakiest calories: 2 sweet drinks a day ≈ 300 kcal ≈ <b>3.5 kg a year</b>.</p>`],
+    ["🥦", "Fibre, sugar & salt", `
+      <ul><li><b>Fibre:</b> 25 g (women) / 30 g (men). Keeps you full and helps digestion. Sayur, buah (jambu batu, betik, oren), oats, brown rice, beans, tempe.</li>
+      <li><b>Sugar:</b> under 50 g/day, ideally 25 g (~6 tsp). One can of soft drink = 35 g.</li>
+      <li><b>Salt:</b> under 5 g/day (1 tsp). Kicap, sos, belacan, ikan masin and instant noodles are very salty — salt also makes the scale jump with water.</li></ul>`],
+    ["🏋️", "Exercise: strength + steps", `
+      <ul><li><b>Strength training 2–3× a week</b> (push-ups, squats, lunges, weights) keeps muscle so you lose fat, not shape.</li>
+      <li><b>Daily steps</b> matter more than you think: 7,000–10,000 steps burns 200–400 kcal. Walk together after dinner!</li>
+      <li>You can't out-train a bad diet — a 30-min jog (~300 kcal) burns less than half a plate of mee goreng (~660). Diet drives the weight; exercise drives health and shape.</li>
+      <li>Don't "eat back" workout calories — your activity level already counts them.</li></ul>`],
+    ["⚖️", "Weigh-in tips (so the number is fair)", `
+      <ul><li>Same scale, same time: <b>morning, after the toilet, before eating</b>, minimal clothing.</li>
+      <li>The scale can swing <b>1–2 kg day to day</b> from water, salt, carbs, constipation and hormones.</li>
+      <li>Women: weight often rises a few days before and during a period — compare with the same point in your cycle.</li>
+      <li>That's why we weigh every 2 weeks and watch the trend. Also notice clothes, energy and photos!</li></ul>`],
+    ["🧱", "Hit a plateau?", `
+      <ol><li>Re-check portions for a week — measure rice and oil, log every drink.</li>
+      <li>Your burn falls as you lose weight; the app recalculates after every weigh-in.</li>
+      <li>Add 2,000 steps a day before cutting more food.</li>
+      <li>Sleep 7–9 h — poor sleep raises hunger hormones.</li>
+      <li>Still stuck after 4 weeks? Take a 1–2 week maintenance "diet break", then resume.</li></ol>`],
+    ["😴", "Sleep, stress & hunger", `
+      <ul><li>Less than 6 h of sleep makes you eat ~300 kcal more the next day.</li>
+      <li>Stress raises cortisol → cravings and water retention.</li>
+      <li>Hungry? Drink water first, then eat protein + fibre. Don't skip breakfast if it makes you overeat at night.</li>
+      <li>Plan treats (kenduri, raya, makan-makan) instead of feeling guilty — enjoy, then back to normal next meal.</li></ul>`],
+    ["💞", "Doing it as a couple", `
+      <ul><li>Your numbers will differ — men usually burn more, so equal plates ≠ equal deficit. Dish out by plan, not by habit.</li>
+      <li>Cook together, share a big salad or sup, split a dessert.</li>
+      <li>Celebrate non-scale wins: better sleep, more energy, a longer walk, looser jeans.</li>
+      <li>Cheer, don't police. A bad day for one is a hug, not a lecture. 🤗</li></ul>`],
+    ["🩺", "When to talk to a doctor", `
+      <p>This app gives <b>general estimates, not medical advice</b>. Please check with a doctor or dietitian first if you are pregnant or breastfeeding, have diabetes, high blood pressure, kidney, heart or thyroid conditions, a history of eating disorders, or take regular medication. Stop and get help if you feel dizzy, faint, have heart palpitations, or your periods stop.</p>`],
+  ];
+
+  function viewGuide() {
+    return `<div class="grid">
+      <div class="card hero"><div class="small">Diet guide</div><div class="quote">Everything we know to help you two get there 💞</div></div>
+      <button class="btn ghost" data-goto="eat" style="justify-self:start">‹ Back to Eat</button>
+      ${GUIDE.map(([e, t, body], i) => `<details class="card guide" ${i === 0 ? "open" : ""}><summary><span class="g-emoji">${e}</span>${t}</summary><div class="g-body">${body}</div></details>`).join("")}
+    </div>`;
+  }
+
   function viewBadges() {
     const all = allBadges();
     const got = all.filter((b) => b.got).length;
@@ -739,11 +1186,11 @@
   function render(opts = {}) {
     const view = $("#view");
     const scroll = window.scrollY;
-    const fn = { home: viewHome, weigh: viewWeigh, workout: viewWorkout, badges: viewBadges, settings: viewSettings }[ui.tab];
+    const fn = { home: viewHome, weigh: viewWeigh, eat: viewEat, guide: viewGuide, workout: viewWorkout, badges: viewBadges, settings: viewSettings }[ui.tab];
     view.innerHTML = fn();
     if (opts.animate) { view.classList.remove("view-enter"); void view.offsetWidth; view.classList.add("view-enter"); window.scrollTo(0, 0); }
     else window.scrollTo(0, scroll);
-    document.querySelectorAll(".tabbar button").forEach((b) => b.classList.toggle("active", b.dataset.tab === ui.tab));
+    document.querySelectorAll(".tabbar button").forEach((b) => b.classList.toggle("active", b.dataset.tab === (ui.tab === "guide" ? "eat" : ui.tab)));
 
     const start = journeyStart();
     $("#day-count").textContent = start ? `Day ${daysBetween(start, todayStr()) + 1} of our journey` : "Starting today ✨";
@@ -756,9 +1203,24 @@
 
   function goto(tab) {
     ui.tab = tab;
-    if (tab === "weigh" || tab === "workout") ui.date = todayStr();
+    if (tab === "weigh" || tab === "workout" || tab === "eat") ui.date = todayStr();
     location.hash = tab;
     render({ animate: true });
+  }
+
+  function addFoods(pid, date, items) {
+    const meal = ui.meal || defaultMeal();
+    const add = items.map((i) => ({ id: uid(), meal, name: i.name, serving: i.serving, qty: i.qty || 1, kcal: i.kcal, p: i.p, c: i.c, f: i.f, fib: i.fib, sug: i.sug, est: !!i.est }));
+    setFoodList(date, pid, [...foodList(date, pid), ...add]);
+    save();
+    const kcal = sumFood(add).kcal;
+    const est = add.some((i) => i.est);
+    vibrate();
+    render();
+    const pl = calcPlan(pid, date);
+    const left = pl.ok ? pl.target - dayTotals(date, pid).kcal : null;
+    toast(`+${fmtN(kcal)} kcal ${add.length > 1 ? `(${add.length} items)` : `· ${add[0].name}`}${est ? " · ≈ estimated" : ""}${left != null ? ` · ${left >= 0 ? fmtN(left) + " left" : fmtN(-left) + " over"}` : ""}`, 3000);
+    checkNewBadges();
   }
 
   // ---------------------------------------------------------------- events
@@ -841,6 +1303,62 @@
       save(); vibrate(); return render();
     }
 
+    if (ds.meal) { ui.meal = ds.meal; ui.draft = $("#food-text")?.value || ""; return render(); }
+    if (ds.quick) {
+      const it = ui.recent[+ds.quick];
+      if (!it) return;
+      addFoods(ui.person, ui.date, [{ ...it, qty: it.qty || 1 }]);
+      return;
+    }
+    if (ds.sugg) {
+      const ta = $("#food-text");
+      const parts = ta.value.split(/(,|\+|\n|\bdan\b|\band\b)/i);
+      const last = parts.pop() || "";
+      const qty = (last.trim().match(/^(\d+(?:\.\d+)?)\s*x?\s/) || [""])[0];
+      parts.push((parts.length ? " " : "") + qty + ds.sugg);
+      ta.value = parts.join("") + ", ";
+      ui.draft = ta.value;
+      $("#suggest").innerHTML = "";
+      ta.focus();
+      return;
+    }
+    if (ds.fqty || ds.fdel || ds.fedit || ds.fcopy) {
+      const pid = ui.person, date = ui.date;
+      let list = [...foodList(date, pid)];
+      const id = (ds.fqty || "").split(":")[0] || ds.fdel || ds.fedit || ds.fcopy;
+      const it = list.find((x) => x.id === id);
+      if (!it) return;
+      if (ds.fqty) {
+        const dir = +ds.fqty.split(":")[1];
+        const step = it.qty < 1 || (it.qty === 1 && dir < 0) ? 0.25 : 0.5;
+        it.qty = clamp(Math.round((it.qty + dir * step) * 100) / 100, 0.25, 50);
+        vibrate(8);
+      } else if (ds.fdel) {
+        list = list.filter((x) => x !== it);
+        toast(`Removed ${it.name}`);
+      } else if (ds.fedit) {
+        const k = prompt(`Calories for ONE serving of “${it.name}” (${it.serving}):`, Math.round(it.kcal));
+        if (k === null) return;
+        const kv = parseFloat(k);
+        if (isNaN(kv) || kv < 0) return toast("Please enter a number");
+        const pr = prompt(`Protein (g) for one serving of “${it.name}”:`, Math.round(it.p));
+        const pv = parseFloat(pr);
+        const ratio = it.kcal ? kv / it.kcal : 1;
+        it.c = Math.round(it.c * ratio * 10) / 10; it.f = Math.round(it.f * ratio * 10) / 10; it.sug = Math.round(it.sug * ratio * 10) / 10;
+        it.kcal = kv; if (!isNaN(pv) && pv >= 0) it.p = pv;
+        it.est = false; it.serving = it.serving.replace("estimated portion", "your portion");
+        toast("Updated ✏️");
+      } else if (ds.fcopy) {
+        const other = state.people.find((x) => x.id !== pid);
+        setFoodList(date, other.id, [...foodList(date, other.id), { ...it, id: uid() }]);
+        save(); toast(`Added to ${other.name}'s ${it.meal} too 💞`); checkNewBadges();
+        return;
+      }
+      setFoodList(date, pid, list);
+      save(); render();
+      return checkNewBadges();
+    }
+
     if (t.id === "theme-toggle") {
       const dark = document.documentElement.getAttribute("data-theme") === "dark" ||
         (!document.documentElement.getAttribute("data-theme") && matchMedia("(prefers-color-scheme: dark)").matches);
@@ -887,7 +1405,8 @@
         return d < 0 ? `${p.name} ${fmtDelta(d)} 🎉` : `${p.name} ${fmtDelta(d)}`;
       });
       const anyLoss = state.people.some((p) => weights[p.id] != null && prevStats[p.id] != null && weights[p.id] < prevStats[p.id]);
-      toast(msgs.length ? msgs.join(" · ") : "Weigh-in saved! The journey begins 🚀", 3200);
+      const targets = state.people.map((p) => { const pl = calcPlan(p.id); return pl.ok ? `${p.name} ${fmtN(pl.target)}` : null; }).filter(Boolean);
+      toast((msgs.length ? msgs.join(" · ") : "Weigh-in saved! The journey begins 🚀") + (targets.length ? ` — new kcal targets: ${targets.join(" · ")}` : ""), 4200);
       if (anyLoss || !msgs.length) confetti(anyLoss ? 200 : 120);
       render();
       return checkNewBadges();
@@ -901,15 +1420,30 @@
       save(); toast(`Added ${name} 💪`); return render();
     }
 
+    if (f.id === "food-form") {
+      const items = FoodDB.parse(fd.get("text"));
+      if (!items.length) return toast("Type what you ate 🙂");
+      ui.draft = "";
+      addFoods(ui.person, ui.date, items);
+      return;
+    }
+
     if (f.classList.contains("person-form")) {
       const p = person(f.dataset.pid);
-      const name = String(fd.get("name") || "").trim();
-      if (name) p.name = name;
-      const h = parseFloat(fd.get("heightCm"));
-      p.heightCm = isNaN(h) ? null : h;
-      const g = parseFloat(fd.get("goalKg"));
-      p.goalKg = isNaN(g) ? null : Math.round(fromDisp(g) * 100) / 100;
-      save(); toast(`Saved ${p.name} ✅`); render();
+      const num = (k) => { const v = parseFloat(fd.get(k)); return isNaN(v) ? null : v; };
+      if (fd.has("name")) { const name = String(fd.get("name") || "").trim(); if (name) p.name = name; }
+      if (fd.has("heightCm")) p.heightCm = num("heightCm");
+      if (fd.has("goalKg")) { const g = num("goalKg"); p.goalKg = g == null ? null : Math.round(fromDisp(g) * 100) / 100; }
+      if (fd.has("age")) p.age = num("age");
+      if (fd.has("sex")) p.sex = fd.get("sex") || null;
+      if (fd.has("activity")) p.activity = fd.get("activity");
+      if (fd.has("paceKg")) p.paceKg = num("paceKg") ?? 0.5;
+      if (fd.has("special")) p.special = fd.get("special");
+      if (p.sex !== "f") p.special = "none";
+      save();
+      const pl = calcPlan(p.id);
+      toast(pl.ok ? `Saved ✅ ${p.name}'s target: ${fmtN(pl.target)} kcal/day` : `Saved ${p.name} ✅`, 3000);
+      render();
       return checkNewBadges();
     }
   });
@@ -935,15 +1469,23 @@
   });
 
   let rz; window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => $("#chart") && render(), 200); });
+  document.addEventListener("input", (e) => {
+    if (e.target.id !== "food-text") return;
+    ui.draft = e.target.value;
+    const last = e.target.value.split(/,|\+|\n|\bdan\b|\band\b/i).pop().trim().replace(/^\d+(\.\d+)?\s*x?\s*/, "");
+    const hits = FoodDB.search(last, 6);
+    $("#suggest").innerHTML = hits.map((h) => `<button type="button" class="chip" data-sugg="${esc(h.name)}">${esc(h.name)} <span class="muted">${h.kcal} kcal · ${esc(h.serving)}</span></button>`).join("");
+  });
+
   matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", applyTheme);
   window.addEventListener("hashchange", () => {
     const h = location.hash.slice(1);
-    if (h && h !== ui.tab && ["home", "weigh", "workout", "badges", "settings"].includes(h)) { ui.tab = h; render({ animate: true }); }
+    if (h && h !== ui.tab && TABS.includes(h)) { ui.tab = h; render({ animate: true }); }
   });
 
   // ---------------------------------------------------------------- boot
   const initial = location.hash.slice(1);
-  if (["home", "weigh", "workout", "badges", "settings"].includes(initial)) ui.tab = initial;
+  if (TABS.includes(initial)) ui.tab = initial;
   applyTheme();
   render({ animate: true });
   // Mark already-earned badges as seen on first load so we don't spam celebrations.
