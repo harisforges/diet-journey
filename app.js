@@ -932,6 +932,7 @@
           <div class="small">${greet}, ${names}!</div>
           <div class="quote">“${esc(quote)}”</div>
         </div>
+        ${connectCard()}
         <div class="card countdown ${cd.due ? "due" : ""}">
           <div class="big">${cd.big}</div>
           <div style="flex:1"><h3 style="margin:0">${cd.title}</h3><div class="small muted">${cd.sub}</div></div>
@@ -1542,6 +1543,7 @@
             <button class="btn ghost sm" id="sync-leave">Disconnect</button>
           </div>
           <p class="small muted" style="margin:0">🔒 Anyone with this link can see and change your data, so only share it with each other.</p>
+          ${isIOS() && !isStandalone() ? `<p class="small" style="margin:0">📱 <b>Adding to Home Screen?</b> Do it from this page (Share → Add to Home Screen) — the new app connects itself. If it ever shows empty, paste the invite link into it once.</p>` : ""}
         </div>
       </div>`;
     }
@@ -1620,7 +1622,50 @@
       toast("🤝 Connected! Your data will merge with your partner's in a moment.", 4000);
       confetti(120);
     } catch (e) { toast("⚠️ " + e.message, 5000); }
+    updateInstallLink();
     render();
+  }
+
+  // ---------------------------------------------------------------- home-screen install
+  // iPhones give a home-screen app its own empty storage, separate from Safari. While this
+  // phone is synced we keep the sync code in the page address (and in the install manifest),
+  // so an app added to the home screen from here connects itself the first time it opens.
+  const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const isStandalone = () => window.navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+  let manifestUrl = null;
+  function updateInstallLink() {
+    if (!window.CoupleSync || !isIOS()) return;
+    const st = CoupleSync.getStatus();
+    const link = document.querySelector('link[rel="manifest"]');
+    const base = location.origin + location.pathname.replace(/[^/]*$/, "");
+    if (manifestUrl) { URL.revokeObjectURL(manifestUrl); manifestUrl = null; }
+    if (!st.on) {
+      if (link) link.setAttribute("href", "manifest.webmanifest");
+      if (location.search) history.replaceState(null, "", location.pathname + location.hash);
+      return;
+    }
+    const query = `?join=${CoupleSync.inviteCode()}&me=${state.settings.meId || "p1"}`;
+    if (location.search !== query) history.replaceState(null, "", location.pathname + query + location.hash);
+    if (link) {
+      const m = { name: "Our Diet Journey", short_name: "Diet Journey", start_url: base + query, scope: base, display: "standalone",
+        background_color: "#fff7f0", theme_color: "#ff7a59",
+        icons: [{ src: base + "icon-192.png", sizes: "192x192", type: "image/png" }, { src: base + "icon-512.png", sizes: "512x512", type: "image/png" }] };
+      manifestUrl = URL.createObjectURL(new Blob([JSON.stringify(m)], { type: "application/manifest+json" }));
+      link.setAttribute("href", manifestUrl);
+    }
+  }
+
+  function connectCard() {
+    if (!window.CoupleSync || CoupleSync.getStatus().on || !isStandalone()) return "";
+    return `<div class="card connect-card">
+      <h2>🔄 Connect this app to your sync</h2>
+      <p class="small" style="margin-top:-4px">On iPhone, the home-screen app starts empty — it doesn't share data with Safari. Paste your invite link once to bring everything in.</p>
+      <form id="sync-join" class="grid">
+        <label class="field">Who uses this phone?<select name="me">${state.people.map((p) => `<option value="${p.id}" ${(state.settings.meId || "p1") === p.id ? "selected" : ""}>${esc(p.emoji)} ${esc(p.name)}</option>`).join("")}</select></label>
+        <label class="field">Invite link (Safari → Settings → Sync → 📋 Copy)<input type="text" name="code" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://…#join=…"/></label>
+        <button class="btn" type="submit">🤝 Connect</button>
+      </form>
+    </div>`;
   }
 
   // ---------------------------------------------------------------- render
@@ -1839,7 +1884,7 @@
     if (t.id === "sync-now") { CoupleSync.reconnect(); return toast("🔁 Syncing…"); }
     if (t.id === "sync-leave") {
       if (!confirm("Stop syncing on this phone? Your data stays on this phone and on your partner's phone.")) return;
-      CoupleSync.leave(); toast("Sync turned off on this phone"); return render();
+      CoupleSync.leave(); updateInstallLink(); toast("Sync turned off on this phone"); return render();
     }
 
     if (t.id === "theme-toggle") {
@@ -1910,12 +1955,13 @@
       toast("Setting up…");
       CoupleSync.create(url, state).then(() => {
         toast("✨ Sync created! Now share the invite link with your partner.", 4000);
+        updateInstallLink();
         confetti(120); render();
       }).catch((e) => toast("⚠️ " + e.message, 6000));
       return;
     }
     if (f.id === "sync-join") {
-      state.settings.meId = $("#me-sel")?.value || state.settings.meId || "p2"; save();
+      state.settings.meId = fd.get("me") || $("#me-sel")?.value || state.settings.meId || "p2"; ui.person = state.settings.meId; save();
       return doJoin(fd.get("code"));
     }
 
@@ -1955,7 +2001,7 @@
     if (t.id === "kb-kg") { const v = parseFloat(t.value); prog(ui.person).kbKg = isNaN(v) ? null : v; save(); toast(isNaN(v) ? "Kettlebell weight cleared" : `🔔 ${v} kg kettlebell saved`); return render(); }
     if (t.id === "gym-time") { state.settings.gymTime = t.value; save(); toast(`${gymSlot()[0]} Treadmill days set for ${gymSlot()[1]}`); return render(); }
     if (t.id === "rest-days") { prog(ui.person).restDays = +t.value; save(); toast(+t.value === 2 ? "😴 Thursday is now a full rest day too" : "Thursday is a cardio day again"); return render(); }
-    if (t.id === "me-sel") { state.settings.meId = t.value; ui.person = t.value; save(); return toast("👍 Saved — Eat and Workout open on your page first"); }
+    if (t.id === "me-sel") { state.settings.meId = t.value; ui.person = t.value; save(); updateInstallLink(); return toast("👍 Saved — Eat and Workout open on your page first"); }
     if (t.id === "water-goal") { state.settings.waterGoal = clamp(parseInt(t.value) || 8, 1, 16); save(); return render(); }
     if (t.name === "date" && t.closest("#weigh-form")) { ui.date = t.value || todayStr(); return render(); }
     if (t.id === "import-file" && t.files[0]) {
@@ -2012,12 +2058,23 @@
   render({ animate: true });
   checkLevelUps();
   window.CoupleSync?.init({ getState: () => state, applyRemote: applyRemoteState, onStatus: updateSyncIndicator });
-  handleJoinHash();
+  if (!handleJoinHash()) handleJoinQuery();
+  updateInstallLink();
+
+  function handleJoinQuery() {
+    const q = new URLSearchParams(location.search);
+    const code = q.get("join");
+    if (!code || !window.CoupleSync || CoupleSync.getStatus().on) return;
+    state.settings.meId = q.get("me") === "p2" ? "p2" : "p1";
+    ui.person = state.settings.meId;
+    save();
+    doJoin(code);
+  }
 
   function handleJoinHash() {
     const joinMatch = location.hash.match(/^#join=([A-Za-z0-9_-]+)/);
     if (!joinMatch) return false;
-    history.replaceState(null, "", location.pathname + "#settings");
+    history.replaceState(null, "", location.pathname + location.search + "#settings");
     if (ui.tab !== "settings") { ui.tab = "settings"; render({ animate: true }); }
     if (CoupleSync.getStatus().on) { toast("This phone is already synced ✅"); return true; }
     setTimeout(() => {
