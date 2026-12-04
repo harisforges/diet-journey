@@ -84,7 +84,7 @@
   }
 
   function mondayOf(date) { const dow = parseYmd(date).getDay(); return addDays(date, dow === 0 ? -6 : 1 - dow); }
-  const defaultProgram = () => ({ on: true, start: mondayOf(todayStr()), adjust: 0, restDays: 1, lowImpact: null, seenLevel: null });
+  const defaultProgram = () => ({ on: true, start: todayStr(), adjust: 0, restDays: 1, lowImpact: null, seenLevel: null });
 
   function load() {
     try {
@@ -112,6 +112,16 @@
   }
 
   let state = load();
+
+  // Restart the beginner program for both people from `date`: level 1, earlier ticks ignored,
+  // and workout badges can be celebrated again. Weigh-ins, food and settings are untouched.
+  function restartProgram(date) {
+    for (const pid of ["p1", "p2"]) Object.assign(state.program[pid], { on: true, start: date, adjust: 0, seenLevel: null });
+    const workoutBadges = ["s3", "s7", "s30", "ex50", "days20", "grad", "lvl9"];
+    state.seenBadges = state.seenBadges.filter((id) => !["p1", "p2"].some((p) => workoutBadges.some((k) => id === `${p}:${k}`)) && id !== "team:t-day" && id !== "team:t-week");
+    levelCache = {};
+    save();
+  }
   let levelCache = {};
   const save = () => {
     levelCache = {};
@@ -171,7 +181,11 @@
     state.log[date] = state.log[date] || {};
     state.log[date][pid] = { ...dayLog(date, pid), ...patch };
   }
-  const scheduledFor = (pid, date) => programActive(pid, date) ? programDay(pid, date).items : state.routines[pid].filter((r) => r.days.includes(parseYmd(date).getDay()));
+  const scheduledFor = (pid, date) => {
+    if (programActive(pid, date)) return programDay(pid, date).items;
+    if (prog(pid)?.on) return []; // before the program started: nothing scheduled, old ticks don't count
+    return state.routines[pid].filter((r) => r.days.includes(parseYmd(date).getDay()));
+  };
 
   function dayCompletion(pid, date) {
     const sched = scheduledFor(pid, date);
@@ -208,7 +222,7 @@
   }
 
   const completedDays = (pid) => Object.keys(state.log).filter((d) => dayCompletion(pid, d).ratio === 1).length;
-  const totalExercises = (pid) => Object.values(state.log).reduce((n, l) => n + (l[pid]?.done?.length || 0), 0);
+  const totalExercises = (pid) => Object.entries(state.log).reduce((n, [d, l]) => n + (prog(pid)?.on && d < prog(pid).start ? 0 : l[pid]?.done?.length || 0), 0);
   const hydratedDays = (pid) => Object.values(state.log).filter((l) => (l[pid]?.water || 0) >= state.settings.waterGoal).length;
   const togetherDays = () => Object.keys(state.log).filter((d) => dayCompletion("p1", d).ratio === 1 && dayCompletion("p2", d).ratio === 1).length;
 
@@ -521,7 +535,7 @@
     let n = 0;
     for (let i = 0; i < 7; i++) {
       const d = addDays(weekStart, i);
-      if (DAY_TYPES[dayTypeKey(pid, d)].kind !== "strength") continue;
+      if (d < prog(pid).start || DAY_TYPES[dayTypeKey(pid, d)].kind !== "strength") continue;
       const items = programItems(pid, d, lvl);
       const done = dayLog(d, pid).done.filter((id) => items.some((it) => it.id === id)).length;
       if (done / items.length >= 0.6) n++;
@@ -537,10 +551,12 @@
     const key = pid + "|" + target;
     if (levelCache[key] != null) return levelCache[key];
     let lvl = clamp(1 + (pr.adjust || 0), 1, MAX_LEVEL);
-    for (let ws = pr.start; ws < target; ws = addDays(ws, 7)) {
+    const firstMon = mondayOf(pr.start);
+    for (let ws = firstMon; ws < target; ws = addDays(ws, 7)) {
       if (ws > todayStr()) break;
       levelCache[pid + "|" + ws] = lvl;
-      if (strengthDone(pid, ws, lvl) >= 2) lvl = Math.min(MAX_LEVEL, lvl + 1);
+      const need = ws === firstMon && pr.start !== firstMon ? 1 : 2; // short first week: 1 session is enough
+      if (strengthDone(pid, ws, lvl) >= need) lvl = Math.min(MAX_LEVEL, lvl + 1);
     }
     return (levelCache[key] = lvl);
   }
@@ -1038,7 +1054,7 @@
         <span><div class="ex-name">${esc(r.name)}</div><div class="ex-target">${esc(r.target)}</div>${r.how ? `<div class="ex-how">${esc(r.how)}</div>` : ""}</span>
         <span class="check">${done ? "✓" : ""}</span>
       </button>`;
-    }).join("") : `<div class="rest-card">
+    }).join("") : prog(pid)?.on && date < prog(pid).start ? `<div class="rest-card"><span class="e">🗓️</span><b>Before your program started</b><div class="small muted" style="text-align:center;margin-top:4px">Your program began on ${fmtDate(prog(pid).start, { weekday: "long", day: "numeric", month: "short" })}.</div></div>` : `<div class="rest-card">
         <span class="e">😴</span><b>Full rest day — no workout today.</b>
         <ul><li>Rest is when your muscles repair and get stronger.</li><li>Sleep 7–9 hours and drink your water 💧</li><li>Keep hitting your protein target 🍗</li><li>Optional: a gentle stroll or light stretch if you feel stiff — no pressure.</li></ul>
       </div>`;
@@ -1106,13 +1122,14 @@
     if (!pr.on) return "";
     const t = todayStr(), lvl = levelAt(pid, t), ph = phaseOf(lvl);
     const done = strengthDone(pid, mondayOf(t), lvl);
-    const need = Math.min(2, strengthPerWeek(pid));
-    const week = Math.floor(daysBetween(pr.start, t) / 7) + 1;
+    const need = mondayOf(t) === mondayOf(pr.start) && pr.start !== mondayOf(pr.start) ? 1 : Math.min(2, strengthPerWeek(pid));
+    const week = Math.floor(daysBetween(mondayOf(pr.start), t) / 7) + 1;
     const changes = levelChanges(pid, lvl);
     const week7 = [1, 2, 3, 4, 5, 6, 0].map((dow) => {
       const d = addDays(mondayOf(t), dow === 0 ? 6 : dow - 1);
       const ty = DAY_TYPES[dayTypeKey(pid, d)];
       const c = dayCompletion(pid, d);
+      if (d < pr.start) return `<div class="wk-day pre" title="Before you started"><span>${DOW[dow][0]}</span><b>·</b></div>`;
       return `<div class="wk-day ${d === t ? "today" : ""} ${c.ratio === 1 ? "done" : ""} ${ty.kind}" title="${ty.name}"><span>${DOW[dow][0]}</span><b>${c.ratio === 1 ? "✓" : ty.emoji}</b></div>`;
     }).join("");
     return `<div class="card program">
@@ -1133,6 +1150,7 @@
           </div>
           <label class="field">Rest days<select id="rest-days"><option value="1" ${pr.restDays !== 2 ? "selected" : ""}>1 full rest day (Sun) + light days</option><option value="2" ${pr.restDays === 2 ? "selected" : ""}>2 full rest days (Thu + Sun)</option></select></label>
           <div class="row"><button class="btn ghost sm" data-prog="adjust:-1">😮‍💨 Too hard — go back a level</button><button class="btn ghost sm" data-prog="adjust:1">🚀 Too easy — skip ahead</button></div>
+          <button class="btn ghost sm" data-prog="restart" style="justify-self:start">🔄 Restart program from today (both of us)</button>
           <button class="btn ghost sm" data-prog="off" style="justify-self:start">Switch to my own routine</button>
         </div>
       </details>
@@ -1807,8 +1825,12 @@
       } else if (act === "off") {
         if (!confirm("Switch to your own custom routine? You can restart the program any time.")) return;
         pr.on = false; save(); toast("Switched to your own routine");
+      } else if (act === "restart") {
+        if (!confirm("Restart the beginner program from today for both of you?\n\nYou'll both be back at Week 1, Level 1 and earlier workout ticks won't count. Weigh-ins and food stay.")) return;
+        restartProgram(todayStr());
+        toast("🔄 Fresh start! Day 1 of your program is today 💪", 3500); confetti(120);
       } else if (act === "on") {
-        Object.assign(pr, { on: true, start: mondayOf(todayStr()), seenLevel: null }); save();
+        Object.assign(pr, { on: true, start: todayStr(), seenLevel: null }); save();
         toast("🎓 Beginner program started! Week 1 starts now.", 3000); confetti(100);
       }
       return render();
@@ -2052,6 +2074,14 @@
   // ---------------------------------------------------------------- boot
   const initial = location.hash.slice(1);
   if (TABS.includes(initial)) ui.tab = initial;
+  // One-time: you started training for real on Friday 4 Dec 2026 — begin the program that day.
+  try {
+    const FLAG = "dietJourney.restart-2026-12-04";
+    if (!localStorage.getItem(FLAG) && todayStr() <= "2026-12-06") {
+      if (state.people.some((p) => (state.program[p.id]?.start || "") < "2026-12-04")) restartProgram("2026-12-04");
+      localStorage.setItem(FLAG, "1");
+    }
+  } catch (_) {}
   applyTheme();
   const joinMatch = location.hash.match(/^#join=([A-Za-z0-9_-]+)/);
   if (joinMatch) ui.tab = "settings";
